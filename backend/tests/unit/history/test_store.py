@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 from history_samples import END, SPY, START, clean
-from quantdesk.history.errors import ChangedFileError
-from quantdesk.history.store import HistoryStore
 
 from quantdesk.core.domain import Timeframe
+from quantdesk.history.errors import ChangedFileError
+from quantdesk.history.store import HistoryStore
 
 WHERE = ("US", "etf", Timeframe.M5)
 

@@ -54,6 +54,14 @@ class Incoming:
     originals: tuple[tuple[bytes, str], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class Fetched:
+    """What a source sent, and the untouched replies it was read from."""
+
+    bars: tuple[RawBar, ...]
+    originals: tuple[tuple[bytes, str], ...]
+
+
 class Severity(StrEnum):
     ERROR = "error"
     """Never accepted."""
@@ -104,3 +112,31 @@ class BarSet:
     """The same bars always give the same hash. A result is stored together with it."""
     missing: int
     """Bars that the calendar expects and the source did not have."""
+
+
+class DownloadState(StrEnum):
+    ACTIVE = "active"
+    """Waiting or running."""
+    STOPPED = "stopped"
+    FAILED = "failed"
+    DONE = "done"
+
+
+@dataclass(frozen=True, slots=True)
+class Download:
+    """Works in time order, part by part. After a stop it continues at `done_until`."""
+
+    id: UUID
+    instrument_id: UUID
+    timeframe: Timeframe
+    source: str
+    start: datetime
+    end: datetime
+    done_until: datetime
+    state: DownloadState
+    missing: int
+    """Bars that the calendar expects and the source did not have."""
+    refused: int
+    """Parts that failed the data checks."""
+    problem: str
+    created_at: datetime

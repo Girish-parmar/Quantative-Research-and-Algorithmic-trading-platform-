@@ -72,7 +72,9 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(users_router(container.users))
     app.include_router(instruments_router(container.instruments, container.clock))
     app.include_router(events_router(container.market_events, container.calendar, container.clock))
-    app.include_router(history_router(container.history, container.calendar, container.clock))
+    app.include_router(
+        history_router(container.history, container.downloads, container.calendar, container.clock)
+    )
     app.include_router(parameters_router(container.parameters))
     app.include_router(notifications_router(container.notifications))
     app.include_router(operations_router(container.operations))

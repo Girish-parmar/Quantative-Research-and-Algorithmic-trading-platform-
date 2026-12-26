@@ -27,3 +27,7 @@ class ChangedFileError(DataError):
 
 class NoHistoryError(DataError):
     codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.DATA_GAP,)
+
+
+class DownloadNotFoundError(InputError):
+    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.INPUT_NOT_FOUND,)

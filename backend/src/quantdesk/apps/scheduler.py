@@ -84,6 +84,7 @@ def scheduler_jobs(container: Container) -> list[Job]:
         Job("publish events", _SECOND, publisher.publish_pending),
         # The first backup gets a minute, so that a new start does not report it as missing.
         Job("health", 30 * _SECOND, operations.check_health, first_after=60 * _SECOND),
+        Job("downloads", 10 * _SECOND, container.downloads.run_next, limit=timedelta(hours=1)),
         Job("clean up", 60 * _SECOND, lambda: operations.run_daily("clean up", operations.clean_up)),
         Job(
             "backup",

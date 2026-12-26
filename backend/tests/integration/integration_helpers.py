@@ -13,7 +13,7 @@ from quantdesk.access.crypto import new_token, one_time_code, token_hash
 from quantdesk.access.repository import SessionRow, UserRow
 from quantdesk.apps.wiring import Container
 from quantdesk.core.clock import SimulatedClock
-from quantdesk.instruments.models import Instrument, Kind
+from quantdesk.instruments.models import Instrument, Kind, Source
 
 ORIGIN = "http://127.0.0.1:5173"
 LIMIT = 20
@@ -52,5 +52,5 @@ async def add_share(container: Container, symbol: str = "ACME", kind: str = "sha
     """A made-up instrument. Its market is real only in name."""
     start = datetime(2000, 1, 3, tzinfo=UTC)
     item = Instrument(uuid4(), Kind(kind), symbol, "NYSE", "USD", Decimal(1), Decimal("0.01"), start)
-    await container.instruments.add(item, {})
+    await container.instruments.add(item, {Source.ALPACA: symbol})
     return item.id

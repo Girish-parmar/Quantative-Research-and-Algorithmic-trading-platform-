@@ -3,11 +3,11 @@ from decimal import Decimal as D
 
 import pytest
 from history_samples import CALENDAR, END, START, clean
+
+from quantdesk.core.domain import Timeframe
 from quantdesk.history.errors import BadFileError
 from quantdesk.history.providers.csv_file import read_csv
 from quantdesk.history.providers.synthetic import synthetic_bars
-
-from quantdesk.core.domain import Timeframe
 
 DAILY = """date,open,high,low,close,volume
 2024-01-02,470.10,473.5,469,472.65,1000

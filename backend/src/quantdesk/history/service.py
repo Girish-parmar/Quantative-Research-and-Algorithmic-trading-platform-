@@ -1,24 +1,38 @@
 """Check new data, store it as a version, and serve only what was known at a given time."""
 
 import asyncio
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid4
 
 from quantdesk.core.clock import Clock
 from quantdesk.core.database import Database
-from quantdesk.core.domain import Bar, TradingCalendar
-from quantdesk.history.errors import BadDataError, HistoryError, NoHistoryError
-from quantdesk.history.models import BarSet, Batch, Finding, Incoming, Series, Severity
+from quantdesk.core.domain import Bar, Timeframe, TradingCalendar
+from quantdesk.core.errors import AppError
+from quantdesk.history.errors import BadDataError, DownloadNotFoundError, HistoryError, NoHistoryError
+from quantdesk.history.models import (
+    BarSet,
+    Batch,
+    Download,
+    DownloadState,
+    Finding,
+    Incoming,
+    Series,
+    Severity,
+)
+from quantdesk.history.ports import HistorySource
 from quantdesk.history.quality import check_bars
-from quantdesk.history.repository import HistoryRepository
+from quantdesk.history.repository import DownloadRepository, DownloadRow, HistoryRepository, to_download
 from quantdesk.history.store import HistoryStore
 from quantdesk.instruments.models import Instrument, Kind
 from quantdesk.instruments.ports import InstrumentReader
 
 _MARKET = "US"
 _SHOWN = 200
+_PART, _PART_OF_DAYS = timedelta(days=7), timedelta(days=366)
+_TRY_AGAIN = timedelta(minutes=2)
+_LONGEST_TEXT = 500
 
 
 class HistoryService:
@@ -140,3 +154,137 @@ def _fingerprint(bars: Sequence[Bar]) -> str:
         ]
         digest.update("|".join(parts).encode() + b"\n")
     return digest.hexdigest()
+
+
+class Downloads:
+    """Fetches a long period in parts. Each finished part is saved, so a stop loses at most one."""
+
+    def __init__(
+        self,
+        database: Database,
+        clock: Clock,
+        instruments: InstrumentReader,
+        history: HistoryService,
+        sources: Mapping[str, HistorySource],
+    ) -> None:
+        self._database = database
+        self._clock = clock
+        self._instruments = instruments
+        self._history = history
+        self._sources = sources
+
+    async def ask(
+        self,
+        source: str,
+        instrument_id: UUID,
+        timeframe: Timeframe,
+        start: datetime,
+        end: datetime,
+        *,
+        by: UUID,
+        accept_reason: str = "",
+    ) -> Download:
+        now = self._clock.now()
+        if source not in self._sources:
+            raise HistoryError("This source is not connected yet.")
+        if start >= end:
+            raise HistoryError("The period ends before it starts.")
+        if end > self._sources[source].newest(now):
+            raise HistoryError("The source does not give the latest minutes yet. Choose an earlier end.")
+        item = await self._instruments.get(instrument_id, now)
+        first = self._sources[source].first_day(item.kind)
+        if first is not None and start.date() < first:
+            raise HistoryError(f"This source has nothing before {first}. Choose a later start.")
+        row = DownloadRow(
+            id=uuid4(),
+            instrument_id=instrument_id,
+            timeframe=timeframe,
+            source=source,
+            start_at=start,
+            end_at=end,
+            done_until=start,
+            state=DownloadState.ACTIVE,
+            missing=0,
+            refused=0,
+            problem="",
+            accept_reason=accept_reason,
+            next_try_at=now,
+            created_at=now,
+            created_by=by,
+        )
+        async with self._database.transaction() as session:
+            await DownloadRepository(session).add(row)
+        return to_download(row)
+
+    async def recent(self) -> list[Download]:
+        async with self._database.transaction() as session:
+            return await DownloadRepository(session).recent(_SHOWN)
+
+    async def stop(self, download_id: UUID) -> Download:
+        return await self._switch(download_id, DownloadState.STOPPED)
+
+    async def resume(self, download_id: UUID) -> Download:
+        return await self._switch(download_id, DownloadState.ACTIVE)
+
+    async def _switch(self, download_id: UUID, state: DownloadState) -> Download:
+        async with self._database.transaction() as session:
+            row = await DownloadRepository(session).get(download_id)
+            if row is None:
+                raise DownloadNotFoundError("This download does not exist.")
+            if row.state == DownloadState.DONE:
+                raise HistoryError("This download is already finished.")
+            row.state, row.next_try_at, row.problem = state, self._clock.now(), ""
+            return to_download(row)
+
+    async def run_next(self) -> bool:
+        """Work on one download until it is finished, stopped or has a problem. False if none is due."""
+        async with self._database.transaction() as session:
+            job = await DownloadRepository(session).due(self._clock.now())
+        if job is None:
+            return False
+        job_id, part = job.id, job
+        try:
+            while more := await self._run_part(part):
+                part = more
+        except AppError as error:
+            state = DownloadState.ACTIVE if error.retryable else DownloadState.FAILED
+            await self._pause(job_id, error.message, state)
+        except Exception:
+            await self._pause(job_id, "An unexpected problem. It is tried again.", DownloadState.ACTIVE)
+            raise
+        return True
+
+    async def _run_part(self, job: DownloadRow) -> DownloadRow | None:
+        """Fetch, check and save one part. Returns the download if there is more to do."""
+        source, start = self._sources[job.source], job.done_until
+        timeframe = Timeframe(job.timeframe)
+        end = min(start + (_PART_OF_DAYS if timeframe is Timeframe.D1 else _PART), job.end_at)
+        item = await self._instruments.get(job.instrument_id, self._clock.now())
+        symbol = await self._instruments.to_symbol(item.id, source.symbols, end)
+        fetched = await source.fetch(symbol, item.kind, timeframe, start, end)
+        series = Series(item.id, timeframe, job.source, source.adjustment)
+        incoming = Incoming(series, start, end, fetched.bars, fetched.originals)
+        missing, refused, problem = 0, 0, ""
+        try:
+            batch = await self._history.save(incoming, by=job.created_by, accept_reason=job.accept_reason)
+            missing = sum(finding.count for finding in batch.findings if finding.check == "missing")
+        except BadDataError as error:
+            refused, problem = 1, error.message
+        async with self._database.transaction() as session:
+            row = await DownloadRepository(session).get(job.id)
+            if row is None:
+                return None
+            row.done_until = end
+            row.missing += missing
+            row.refused += refused
+            row.problem = problem[:_LONGEST_TEXT] or (row.problem if row.refused else "")
+            if end >= row.end_at and row.state == DownloadState.ACTIVE:
+                row.state = DownloadState.DONE
+            return row if row.state == DownloadState.ACTIVE else None
+
+    async def _pause(self, download_id: UUID, problem: str, state: DownloadState) -> None:
+        async with self._database.transaction() as session:
+            row = await DownloadRepository(session).get(download_id)
+            if row is not None and row.state == DownloadState.ACTIVE:
+                row.state, row.problem = state, problem[:_LONGEST_TEXT]
+                row.next_try_at = self._clock.now() + _TRY_AGAIN

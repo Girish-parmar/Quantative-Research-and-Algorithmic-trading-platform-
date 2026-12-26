@@ -12,7 +12,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from quantdesk.core.database import Base
 from quantdesk.core.domain import Timeframe
-from quantdesk.history.models import Adjustment, Batch, Finding, Series, Severity, StoredFile
+from quantdesk.history.models import (
+    Adjustment,
+    Batch,
+    Download,
+    DownloadState,
+    Finding,
+    Series,
+    Severity,
+    StoredFile,
+)
 
 
 class BatchRow(Base):
@@ -43,6 +52,44 @@ class FileRow(Base):
     path: Mapped[str] = mapped_column(Text)
     sha256: Mapped[str] = mapped_column(Text)
     size: Mapped[int] = mapped_column(BigInteger)
+
+
+class DownloadRow(Base):
+    __tablename__ = "history_downloads"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    number: Mapped[int] = mapped_column(BigInteger, Identity(always=True), unique=True)
+    instrument_id: Mapped[UUID] = mapped_column(ForeignKey("instruments.id"), index=True)
+    timeframe: Mapped[str] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(Text)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    done_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(Text)
+    missing: Mapped[int] = mapped_column(BigInteger)
+    refused: Mapped[int] = mapped_column(BigInteger)
+    problem: Mapped[str] = mapped_column(Text)
+    accept_reason: Mapped[str] = mapped_column(Text)
+    next_try_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[UUID] = mapped_column(Uuid)
+
+
+def to_download(row: DownloadRow) -> Download:
+    return Download(
+        id=row.id,
+        instrument_id=row.instrument_id,
+        timeframe=Timeframe(row.timeframe),
+        source=row.source,
+        start=row.start_at,
+        end=row.end_at,
+        done_until=row.done_until,
+        state=DownloadState(row.state),
+        missing=row.missing,
+        refused=row.refused,
+        problem=row.problem,
+        created_at=row.created_at,
+    )
 
 
 def _finding(values: dict[str, Any]) -> Finding:
@@ -124,3 +171,27 @@ class HistoryRepository:
         query = select(FileRow).where(FileRow.batch_id.in_(numbers), FileRow.is_original.is_(False))
         rows = await self._session.scalars(query.order_by(FileRow.path, FileRow.batch_id))
         return [(numbers[row.batch_id], StoredFile(row.path, row.sha256, row.size)) for row in rows]
+
+
+class DownloadRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def add(self, row: DownloadRow) -> None:
+        self._session.add(row)
+        await self._session.flush()
+
+    async def get(self, download_id: UUID) -> DownloadRow | None:
+        return await self._session.get(DownloadRow, download_id, with_for_update=True)
+
+    async def due(self, now: datetime) -> DownloadRow | None:
+        """The one that waits longest."""
+        rows = select(DownloadRow).where(DownloadRow.state == DownloadState.ACTIVE)
+        order = (DownloadRow.next_try_at, DownloadRow.number)
+        return await self._session.scalar(
+            rows.where(DownloadRow.next_try_at <= now).order_by(*order).limit(1)
+        )
+
+    async def recent(self, limit: int) -> list[Download]:
+        rows = select(DownloadRow).order_by(DownloadRow.number.desc()).limit(limit)
+        return [to_download(row) for row in await self._session.scalars(rows)]

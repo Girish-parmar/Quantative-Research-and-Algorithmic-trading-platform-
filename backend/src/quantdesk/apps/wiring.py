@@ -3,11 +3,13 @@
 from dataclasses import dataclass
 from uuid import UUID
 
+from httpx import AsyncClient
 from pydantic import SecretStr
 from redis.asyncio import Redis
 
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
+from quantdesk.access.errors import SecretUnreadableError
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
 from quantdesk.core.bus import EventBus
@@ -15,9 +17,11 @@ from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import RedisSettings, Settings
 from quantdesk.core.database import Database
 from quantdesk.core.domain import TradingCalendar
+from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
-from quantdesk.history.service import HistoryService
+from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
+from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.market_events.providers.us import UsCalendar
@@ -31,6 +35,7 @@ from quantdesk.settings.service import SettingsService
 from quantdesk.users.service import UserService
 
 _REDIS_SECONDS = 5
+ALPACA_KEY, ALPACA_SECRET = "alpaca.paper.key", "alpaca.paper.secret"
 
 
 @dataclass(frozen=True)
@@ -49,11 +54,14 @@ class Container:
     calendar: TradingCalendar
     market_events: MarketEventService
     history: HistoryService
+    downloads: Downloads
+    http: AsyncClient
     parameters: ParameterService
     notifications: NotificationService
     operations: OperationsService
 
     async def close(self) -> None:
+        await self.http.aclose()
         await self.redis.aclose()
         await self.database.close()
 
@@ -86,6 +94,22 @@ def _owners(access: AccessService) -> Recipients:
     return owners
 
 
+def _alpaca_keys(secrets: SecretStore) -> Keys:
+    """The owner saves them in the app (T064). They are read each time, so a new key works at once."""
+
+    async def keys() -> tuple[str, str]:
+        try:
+            return await secrets.read(ALPACA_KEY), await secrets.read(ALPACA_SECRET)
+        except SecretUnreadableError as error:
+            raise BrokerError(
+                "There are no Alpaca keys yet.",
+                action="Add the keys of your paper account first.",
+                code=ErrorCode.BROKER_LOGIN_NEEDED,
+            ) from error
+
+    return keys
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -100,6 +124,10 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     bus = RedisBus(redis)
     instruments, calendar = InstrumentService(database), UsCalendar()
     store = HistoryStore(settings.history.directory)
+    history = HistoryService(database, clock, instruments, calendar, store)
+    secrets, http = SecretStore(database, clock, box), AsyncClient()
+    # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
+    sources = {"alpaca": AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)}
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -109,13 +137,15 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         bus=bus,
         user_settings=user_settings,
         access=access,
-        secrets=SecretStore(database, clock, box),
+        secrets=secrets,
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
         instruments=instruments,
         calendar=calendar,
         market_events=MarketEventService(database, clock, instruments),
-        history=HistoryService(database, clock, instruments, calendar, store),
+        history=history,
+        downloads=Downloads(database, clock, instruments, history, sources),
+        http=http,
         parameters=ParameterService(database, clock),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),

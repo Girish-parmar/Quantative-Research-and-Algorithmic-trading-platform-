@@ -54,6 +54,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-046 | 2026-12-26 | T030 | Data checks *(my choice)*: a move above 30% that stays, a move above 20% that comes straight back, or 20 equal bars need a written reason. Errors are never accepted. Options skip these three. | Real splits exist, so a person decides. Option prices really do jump. |
 | D-047 | 2026-12-26 | T030 | Missing bars are counted and shown with every answer. They are never filled. | A share that did not trade also has no bar, so a gap alone is not an error. |
 | D-048 | 2026-12-26 | T030 | Only regular trading hours are stored. | The two brokers treat the hours before and after differently. |
+| D-049 | 2026-12-26 | T031 | Alpaca's past prices are read with plain web requests, not with its Python library. | The library turns prices into inexact numbers and waits in a way that blocks the whole program. |
+| D-050 | 2026-12-26 | T031 | Alpaca bars are stored as "raw" and Interactive Brokers bars as "split", because its TRADES prices are [already adjusted for splits](https://interactivebrokers.github.io/tws-api/historical_bars.html). The two are never mixed. | Mixing them would create false jumps. |
+| D-051 | 2026-12-26 | T031 | Limits: 200 calls a minute for Alpaca. For Interactive Brokers 60 in 10 minutes, 5 in 2 seconds, and 15 seconds before the same question, for all bar sizes. | The [10-minute rule](https://interactivebrokers.github.io/tws-api/historical_limitations.html) is lifted for bars of a minute or more, but too many requests can still end the connection. |
+| D-052 | 2026-12-26 | T031 | A download works in parts of a week, or a year for daily bars *(my choice)*. The scheduler runs it and continues after a stop. | At most one part is lost. |
+| D-053 | 2026-12-26 | T031 | Hour bars are refused for both brokers. | Their hours do not start at 09:30, so they would not match our own bars. |
 
 ## Library licences
 
@@ -102,3 +107,5 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-013 | Open: the exchange's public list of halts can be read by our code, but nothing downloads it yet. The owner must accept the exchange's terms of use first. Until then a halt is entered by hand or comes from the broker (T064). | T064 |
 | U-014 | UNVERIFIED: trading hours and holidays of futures. The exchange's website refuses automatic reading. Until they are checked, futures prices are refused. | T065 |
 | U-015 | Open: the daily backup holds the database, not the price files. Downloads can be repeated, but your own files should be kept elsewhere too. | T101 |
+| U-016 | UNVERIFIED: the broker replies in the tests are written in the documented format, not recorded from a real account, because that needs the owner's keys. | T064, T065 |
+| U-017 | UNVERIFIED: whether Interactive Brokers counts share volume in single shares or in hundreds. Do not use its volume before this is checked. | T065 |

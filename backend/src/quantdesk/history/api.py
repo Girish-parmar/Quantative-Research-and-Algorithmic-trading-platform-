@@ -10,9 +10,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints
 from quantdesk.core.clock import Clock
 from quantdesk.core.domain import Permission, Principal, Timeframe, TradingCalendar, requires
 from quantdesk.history.errors import HistoryError
-from quantdesk.history.models import Adjustment, Batch, Incoming, Series
+from quantdesk.history.models import Adjustment, Batch, Download, DownloadState, Incoming, Series
 from quantdesk.history.providers.csv_file import read_csv
-from quantdesk.history.service import HistoryService
+from quantdesk.history.service import Downloads, HistoryService
 
 FILE_SOURCE = "file"
 _MOST_BARS = 10_000
@@ -29,6 +29,32 @@ class FileBody(BaseModel):
     text: str
     adjustment: Adjustment = Adjustment.RAW
     accept_reason: Annotated[str, StringConstraints(max_length=300)] = ""
+
+
+class DownloadBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str
+    instrument_id: UUID
+    timeframe: Timeframe
+    start: AwareDatetime
+    end: AwareDatetime
+    accept_reason: Annotated[str, StringConstraints(max_length=300)] = ""
+
+
+class DownloadView(BaseModel):
+    id: UUID
+    instrument_id: UUID
+    timeframe: Timeframe
+    source: str
+    start: datetime
+    end: datetime
+    done_until: datetime
+    state: DownloadState
+    missing: int
+    refused: int
+    problem: str
+    created_at: datetime
 
 
 class FindingView(BaseModel):
@@ -73,6 +99,10 @@ class BarsView(BaseModel):
     bars: list[BarView]
 
 
+def _download(item: Download) -> DownloadView:
+    return DownloadView(**{name: getattr(item, name) for name in DownloadView.model_fields})
+
+
 def _view(batch: Batch) -> BatchView:
     series = batch.series
     return BatchView(
@@ -93,7 +123,9 @@ def _view(batch: Batch) -> BatchView:
     )
 
 
-def history_router(service: HistoryService, calendar: TradingCalendar, clock: Clock) -> APIRouter:
+def history_router(
+    service: HistoryService, downloads: Downloads, calendar: TradingCalendar, clock: Clock
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/data", tags=["data"])
 
     @router.post("/files")
@@ -104,6 +136,27 @@ def history_router(service: HistoryService, calendar: TradingCalendar, clock: Cl
         series = Series(body.instrument_id, body.timeframe, FILE_SOURCE, body.adjustment)
         incoming = Incoming(series, body.start, body.end, bars, ((body.text.encode(), "csv"),))
         return _view(await service.save(incoming, by=user_id, accept_reason=body.accept_reason))
+
+    @router.post("/downloads")
+    @requires(Permission.RESEARCH)
+    async def ask(body: DownloadBody, request: Request) -> DownloadView:
+        user_id = cast(Principal, request.state.principal).user_id
+        return _download(await downloads.ask(**body.model_dump(), by=user_id))
+
+    @router.get("/downloads")
+    @requires(Permission.VIEW)
+    async def recent() -> list[DownloadView]:
+        return [_download(item) for item in await downloads.recent()]
+
+    @router.post("/downloads/{download_id}/stop")
+    @requires(Permission.RESEARCH)
+    async def stop(download_id: UUID) -> DownloadView:
+        return _download(await downloads.stop(download_id))
+
+    @router.post("/downloads/{download_id}/resume")
+    @requires(Permission.RESEARCH)
+    async def resume(download_id: UUID) -> DownloadView:
+        return _download(await downloads.resume(download_id))
 
     @router.get("/batches")
     @requires(Permission.VIEW)
