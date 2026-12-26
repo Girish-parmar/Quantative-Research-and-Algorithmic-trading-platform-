@@ -1,0 +1,49 @@
+# Decisions and unverified items
+
+Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has confirmed it yet.
+
+## Decisions
+
+| No. | Date (UTC) | Task | Decision | Reason |
+|---|---|---|---|---|
+| D-001 | 2026-12-26 | T000 | Phase 0 work began before the approval lock was recorded. T000 to T003 stay "todo" in `progress/status.json`. | The owner wrote "No need approval". The audit tool cannot start or finish a task without `governance/lock.json`, and only the owner may create it. |
+| D-002 | 2026-12-26 | T001 | Python 3.13. Every direct dependency has an exact version, and `uv.lock` fixes the rest. | Required by the build prompt. All chosen libraries install on 3.13, so no change of Python was needed. |
+| D-003 | 2026-12-26 | T001 | The sample test is `backend/tests/fixtures/test_toolchain.py`. | It is the only test location listed for T001. |
+| D-004 | 2026-12-26 | T001 | Test warnings count as failures. | A library that warns today often breaks later. |
+| D-005 | 2026-12-26 | T002 | TypeScript 6.0.3, not 7.1.2. | `typescript-eslint` 8.77.0 supports only versions below 6.1.0. |
+| D-006 | 2026-12-26 | T002 | Playwright 1.63.0, not 1.66.1. | It matches the browser already installed in the build environment. |
+| D-007 | 2026-12-26 | T002 | The first browser test is `frontend/tests/e2e/start.spec.ts`, a folder listed under T100. | T002 needs one browser test, and that is the only approved place for it. |
+| D-008 | 2026-12-26 | T003 | Container images are fixed by version and digest. Ports open on 127.0.0.1 only. | The same images every time, and nothing reachable from the network. |
+| D-009 | 2026-12-26 | T003 | The backend container is a placeholder. It runs no application, and its health check connects to PostgreSQL and Redis. | The API is built in T013, which must replace the placeholder. |
+| D-010 | 2026-12-26 | T003 | Local Redis has no password. | It is reachable only from this computer. The cloud version (T101) must set one. |
+
+## Library licences
+
+Read from each installed package's own metadata on 2026-12-26.
+
+| Library | Version | Licence |
+|---|---|---|
+| alembic | 1.20.1 | MIT |
+| alpaca-py | 0.45.0 | Apache-2.0 |
+| duckdb | 2.0.1 | MIT |
+| fastapi | 0.168.5 | MIT |
+| ib-async | 3.1.0 | BSD-2-Clause |
+| psycopg | 3.3.11 | LGPL-3.0-only |
+| pyarrow | 27.0.0 | Apache-2.0 |
+| pydantic | 2.14.4 | MIT |
+| redis | 8.2.1 | MIT |
+| sqlalchemy | 2.1.10 | MIT |
+| uvicorn | 0.58.0 | BSD-3-Clause |
+| hypothesis (tests only) | 6.179.0 | MPL-2.0 |
+| mypy (tests only) | 2.5.0 | MIT |
+| pytest (tests only) | 9.2.0 | MIT |
+| ruff (tests only) | 0.17.8 | MIT |
+
+## Unverified
+
+| No. | Item | Needed by |
+|---|---|---|
+| U-001 | UNVERIFIED: `alpaca-py` and `ib-async` were installed but have not been run against a broker's paper account. | T064, T065 |
+| U-002 | UNVERIFIED: Alpaca accepts an account from the owner's country. | T064 |
+| U-003 | UNVERIFIED: the owner's bank and broker allow options and futures. Both stay blocked in `risk_limits.toml`. | T060 |
+| U-004 | UNVERIFIED: the meanings of "FRV" and "RPG", and the modified PCR formula. | T041, T043, T044 |
