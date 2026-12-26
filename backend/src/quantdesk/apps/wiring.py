@@ -19,6 +19,8 @@ from quantdesk.core.redis_bus import RedisBus
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.notifications.channels import build_channels
 from quantdesk.notifications.service import NotificationService, Recipients
+from quantdesk.operations.health import HealthChecks
+from quantdesk.operations.service import OperationsService
 from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
 from quantdesk.users.service import UserService
@@ -41,6 +43,7 @@ class Container:
     instruments: InstrumentService
     parameters: ParameterService
     notifications: NotificationService
+    operations: OperationsService
 
     async def close(self) -> None:
         await self.redis.aclose()
@@ -83,12 +86,17 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     box = SecretBox(settings.security.master_key.get_secret_value())
     access = AccessService(database, clock, box, settings.security)
     user_settings = SettingsService(database, clock)
+    notifications = NotificationService(
+        database, clock, user_settings, build_channels(settings.notifications), _owners(access)
+    )
+    bus = RedisBus(redis)
+    health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
         clock=clock,
         database=database,
         redis=redis,
-        bus=RedisBus(redis),
+        bus=bus,
         user_settings=user_settings,
         access=access,
         secrets=SecretStore(database, clock, box),
@@ -96,7 +104,6 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         users=UserService(database, access, settings.security.max_people),
         instruments=InstrumentService(database),
         parameters=ParameterService(database, clock),
-        notifications=NotificationService(
-            database, clock, user_settings, build_channels(settings.notifications), _owners(access)
-        ),
+        notifications=notifications,
+        operations=OperationsService(database, clock, bus, notifications, health),
     )

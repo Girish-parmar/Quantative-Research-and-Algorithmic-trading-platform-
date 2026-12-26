@@ -6,7 +6,7 @@ delivered again after `retry_after`.
 """
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from redis.asyncio import Redis
@@ -19,6 +19,12 @@ from quantdesk.core.ids import new_id
 STREAM = "quantdesk:events"
 
 type _Message = tuple[str, dict[str, str]]
+
+
+def _order(message_id: str) -> tuple[int, int]:
+    """Redis writes milliseconds, a dash and a number."""
+    milliseconds, number = message_id.split("-")
+    return int(milliseconds), int(number)
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,29 @@ class RedisBus:
         if failures:
             raise ExceptionGroup("event handlers failed", failures)
         return handled
+
+    async def oldest_waiting(self) -> datetime | None:
+        """When the oldest event was sent that some handler has not finished."""
+        first = await self._first_unfinished()
+        return datetime.fromtimestamp(int(first.split("-")[0]) / 1000, UTC) if first else None
+
+    async def trim(self, before: datetime) -> None:
+        """Remove events sent before this time, except those that a handler has not finished."""
+        limit = f"{int(before.timestamp() * 1000)}-0"
+        waiting = await self._first_unfinished()
+        oldest_kept = min((i for i in (limit, waiting) if i), key=_order)
+        await self._redis.xtrim(STREAM, minid=oldest_kept, approximate=False)
+
+    async def _first_unfinished(self) -> str | None:
+        if not await self._redis.exists(STREAM):
+            return None
+        found: list[str] = []
+        for group in await self._redis.xinfo_groups(STREAM):
+            if group["pending"]:
+                found.append((await self._redis.xpending(STREAM, group["name"]))["min"])
+            after = f"({group['last-delivered-id']}"
+            found += [message_id for message_id, _ in await self._redis.xrange(STREAM, min=after, count=1)]
+        return min(found, key=_order, default=None)
 
     async def _create_group(self, group: str) -> None:
         """Start at the first event, so nothing published earlier is missed."""

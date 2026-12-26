@@ -97,6 +97,12 @@ class NotificationSettings(_Section):
     email_password: SecretStr | None = None
     telegram_token: SecretStr | None = None
 
+    @field_validator("email_password", "telegram_token")
+    @classmethod
+    def _empty_means_none(cls, value: SecretStr | None) -> SecretStr | None:
+        """Docker Compose passes a value that was not set as empty text."""
+        return value if value and value.get_secret_value() else None
+
 
 class OperationsSettings(_Section):
     backup_directory: Path

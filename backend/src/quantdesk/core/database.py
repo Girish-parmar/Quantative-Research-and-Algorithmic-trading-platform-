@@ -4,6 +4,7 @@ An event is saved in the same transaction as the change it describes, then publi
 it is published again, so handlers use `process_once` to make a repeat harmless.
 """
 
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -20,6 +21,7 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    delete,
     func,
     select,
     text,
@@ -131,6 +133,21 @@ async def process_once(session: AsyncSession, handler_name: str, event: Event) -
         .returning(ProcessedEventRow.event_id)
     )
     return (await session.execute(statement)).scalar_one_or_none() is not None
+
+
+async def oldest_unpublished(session: AsyncSession) -> datetime | None:
+    """When the first waiting event happened."""
+    query = select(OutboxRow).where(OutboxRow.published_at.is_(None)).order_by(OutboxRow.id).limit(1)
+    row = (await session.scalars(query)).one_or_none()
+    return datetime.fromisoformat(json.loads(row.event)["occurred_at"]) if row else None
+
+
+async def delete_old_events(
+    session: AsyncSession, *, published_before: datetime, handled_before: datetime
+) -> None:
+    """Only finished events. One that was not published yet has no date, so it always stays."""
+    await session.execute(delete(OutboxRow).where(OutboxRow.published_at < published_before))
+    await session.execute(delete(ProcessedEventRow).where(ProcessedEventRow.processed_at < handled_before))
 
 
 class OutboxPublisher:

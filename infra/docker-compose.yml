@@ -11,6 +11,13 @@ x-backend-environment: &backend-environment
   QUANTDESK__SECURITY__MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in .env}
   QUANTDESK__REDIS__HOST: redis
   QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see the ports of api
+  # Optional alerts. Add these names to .env to use them; the addresses are chosen in the settings.
+  QUANTDESK__NOTIFICATIONS__TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_HOST: ${EMAIL_HOST:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_PORT: ${EMAIL_PORT:-587}
+  QUANTDESK__NOTIFICATIONS__EMAIL_USER: ${EMAIL_USER:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_FROM: ${EMAIL_FROM:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_PASSWORD: ${EMAIL_PASSWORD:-}
 
 services:
   postgres:
@@ -46,7 +53,7 @@ services:
       context: ../backend
       dockerfile: ../infra/Dockerfile.backend
     command: ["alembic", "upgrade", "head"]
-    environment:
+    environment: &owner-environment
       <<: *backend-environment
       QUANTDESK__DATABASE__ADMIN_USER: ${POSTGRES_USER:-quantdesk}
       QUANTDESK__DATABASE__ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -72,6 +79,19 @@ services:
       start_interval: 1s
     restart: unless-stopped
 
+  # Background work: heartbeats, alerts, health checks, clean-up and a daily backup.
+  scheduler:
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.scheduler"]
+    environment:
+      <<: *owner-environment
+      QUANTDESK__OPERATIONS__BACKUP_DIRECTORY: /backups
+    volumes: ["../config:/config:ro", "backups:/backups"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
   frontend:
     build:
       context: ../frontend
@@ -87,3 +107,4 @@ services:
 volumes:
   postgres-data:
   redis-data:
+  backups:

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ from quantdesk.access.api import access_router
 from quantdesk.access.errors import PersonRuleError
 from quantdesk.access.models import Role
 from quantdesk.apps.middleware import install_middleware, permission_check
+from quantdesk.apps.scheduler import common_jobs, run_jobs
 from quantdesk.apps.wiring import Container, build_container
 from quantdesk.core.config import settings_from_environment
 from quantdesk.core.domain import Permission, requires
@@ -24,6 +26,7 @@ from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.logging import configure_logging
 from quantdesk.instruments.api import instruments_router
 from quantdesk.notifications.api import notifications_router
+from quantdesk.operations.api import operations_router
 from quantdesk.parameters.api import parameters_router
 from quantdesk.settings.api import settings_router
 from quantdesk.users.api import users_router
@@ -45,8 +48,11 @@ async def _check_stores(container: Container) -> None:
 def create_app(container: Container) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        await container.close()
+        try:
+            async with run_jobs(common_jobs(container, "api")):
+                yield
+        finally:
+            await container.close()
 
     guard = Depends(permission_check(container.access))
     app = FastAPI(title="QuantDesk", openapi_url=None, lifespan=lifespan, dependencies=[guard])
@@ -65,6 +71,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(instruments_router(container.instruments, container.clock))
     app.include_router(parameters_router(container.parameters))
     app.include_router(notifications_router(container.notifications))
+    app.include_router(operations_router(container.operations))
     return app
 
 
@@ -100,6 +107,7 @@ def main() -> None:
     if arguments.command:
         asyncio.run(_run_and_close(container, arguments.command, arguments.name))
         return
+    logging.getLogger().addHandler(container.operations.collector)
     uvicorn.run(
         create_app(container),
         host=settings.api.host,

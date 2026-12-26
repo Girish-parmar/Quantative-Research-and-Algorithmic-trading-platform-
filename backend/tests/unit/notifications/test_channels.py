@@ -127,3 +127,5 @@ async def test_email_refuses_a_server_without_encryption() -> None:
 def test_only_configured_channels_are_used() -> None:
     assert [channel.name for channel in build_channels(SETTINGS)] == ["telegram", "email"]
     assert build_channels(OFF) == []
+    empty = {**OFF.model_dump(), "telegram_token": "", "email_password": ""}
+    assert build_channels(NotificationSettings.model_validate(empty)) == []
