@@ -15,6 +15,7 @@ from quantdesk.core.database import Database
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.settings.service import SettingsService
+from quantdesk.users.service import UserService
 
 _REDIS_SECONDS = 5
 
@@ -30,6 +31,7 @@ class Container:
     access: AccessService
     secrets: SecretStore
     audit: AuditTrail
+    users: UserService
 
     async def close(self) -> None:
         await self.redis.aclose()
@@ -60,6 +62,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     redis = _connect_redis(settings.redis)
     database = Database(settings.database)
     box = SecretBox(settings.security.master_key.get_secret_value())
+    access = AccessService(database, clock, box, settings.security)
     return Container(
         settings=settings,
         clock=clock,
@@ -67,7 +70,8 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         redis=redis,
         bus=RedisBus(redis),
         user_settings=SettingsService(database, clock),
-        access=AccessService(database, clock, box, settings.security),
+        access=access,
         secrets=SecretStore(database, clock, box),
         audit=AuditTrail(database, clock),
+        users=UserService(database, access, settings.security.max_people),
     )

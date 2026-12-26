@@ -1,18 +1,15 @@
 """Tries every route as nobody, viewer, trader and owner. A new route fails here until it is listed."""
 
 from collections.abc import AsyncIterator
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 from httpx import AsyncClient
-from integration_helpers import browser
-from sqlalchemy import update
+from integration_helpers import browser, sign_in
 
-from quantdesk.access.crypto import new_token, token_hash
 from quantdesk.access.models import ROLE_PERMISSIONS, Role
-from quantdesk.access.repository import SessionRow, UserRow
 from quantdesk.apps.api import create_app
 from quantdesk.apps.wiring import Container
 from quantdesk.core.domain import Permission, requires
@@ -31,6 +28,13 @@ EXPECTED = {
     "GET /api/v1/settings/{key}/history": P.SIGNED_IN,
     "PUT /api/v1/settings/personal/{key}": P.SIGNED_IN,
     "PUT /api/v1/settings/system/{key}": P.MANAGE_SYSTEM,
+    "GET /api/v1/users": P.MANAGE_USERS,
+    "POST /api/v1/users": P.MANAGE_USERS,
+    "GET /api/v1/users/me": P.SIGNED_IN,
+    "PUT /api/v1/users/me": P.SIGNED_IN,
+    "PUT /api/v1/users/{user_id}/role": P.MANAGE_USERS,
+    "POST /api/v1/users/{user_id}/disable": P.MANAGE_USERS,
+    "POST /api/v1/users/{user_id}/reset-login": P.MANAGE_USERS,
 }
 
 
@@ -50,16 +54,6 @@ def routes(app: FastAPI) -> dict[str, object]:
 
 async def test_the_table_lists_every_route_and_its_permission(app: FastAPI) -> None:
     assert routes(app) == EXPECTED
-
-
-async def sign_in(container: Container, user_id: UUID) -> str:
-    """Prepare a session in the database, to keep these tests fast. The real login is in test_access."""
-    token, now = new_token(), container.clock.now()
-    async with container.database.transaction() as session:
-        await session.execute(update(UserRow).where(UserRow.id == user_id).values(status="active"))
-        times = {"created_at": now, "last_seen_at": now, "confirmed_at": now}
-        session.add(SessionRow(id=uuid4(), token_hash=token_hash(token), user_id=user_id, **times))
-    return token
 
 
 @pytest.fixture

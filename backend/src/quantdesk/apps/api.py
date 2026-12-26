@@ -23,6 +23,7 @@ from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.logging import configure_logging
 from quantdesk.settings.api import settings_router
+from quantdesk.users.api import users_router
 
 _HEALTH_SECONDS = 2
 
@@ -57,6 +58,7 @@ def create_app(container: Container) -> FastAPI:
 
     app.include_router(access_router(container.access, container.audit))
     app.include_router(settings_router(container.user_settings))
+    app.include_router(users_router(container.users))
     return app
 
 
