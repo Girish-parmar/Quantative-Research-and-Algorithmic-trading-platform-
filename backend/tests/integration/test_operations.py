@@ -19,6 +19,8 @@ from quantdesk.core.events import ProcessStarted
 from quantdesk.core.redis_bus import STREAM, RedisBus
 from quantdesk.notifications.models import Alert
 from quantdesk.operations.health import HealthChecks
+from quantdesk.operations.models import PROCESSES
+from quantdesk.operations.service import OperationsService
 
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
 
@@ -38,18 +40,24 @@ async def alerts(container: Container, owner: UUID) -> list[Alert]:
 # ---- stopped processes ----
 
 
+async def beat_all_but(silent: str, service: OperationsService) -> None:
+    for name in PROCESSES:
+        if name != silent:
+            await service.beat(name)
+
+
 async def test_a_stopped_process_raises_one_alert_within_60_seconds(
     container: Container, owner: UUID, clock: SimulatedClock
 ) -> None:
     service = container.operations
     for _ in range(6):
-        await service.beat("scheduler")
-        await service.beat("api")
+        for name in PROCESSES:
+            await service.beat(name)
         assert await service.watch() == []
         clock.advance(10 * SECOND)
     stopped_at = clock.now() - 10 * SECOND
     while not (found := await alerts(container, owner)):
-        await service.beat("api")
+        await beat_all_but("scheduler", service)
         await service.watch()
         clock.advance(10 * SECOND)
         assert clock.now() - stopped_at <= 60 * SECOND
@@ -57,7 +65,7 @@ async def test_a_stopped_process_raises_one_alert_within_60_seconds(
     assert found[0].severity == "critical"
     assert "scheduler" in found[0].title
     for _ in range(10):
-        await service.beat("api")
+        await beat_all_but("scheduler", service)
         await service.watch()
         clock.advance(10 * SECOND)
     assert len(await alerts(container, owner)) == 1
@@ -68,11 +76,11 @@ async def test_a_process_that_comes_back_and_stops_again_raises_a_new_alert(
 ) -> None:
     service = container.operations
     for expected in (1, 2):
-        for name in ("api", "scheduler"):
+        for name in PROCESSES:
             await service.beat(name)
         await service.watch()
         clock.advance(40 * SECOND)
-        await service.beat("api")
+        await beat_all_but("scheduler", service)
         assert await service.watch() == ["scheduler"]
         assert await service.watch() == []
         assert len(await alerts(container, owner)) == expected
@@ -88,7 +96,7 @@ async def test_a_restart_gives_the_others_time_to_start(
     await container.operations.beat("api")
     assert await container.operations.watch() == []
     clock.advance(40 * SECOND)
-    await container.operations.beat("api")
+    await beat_all_but("scheduler", container.operations)
     assert await container.operations.watch() == ["scheduler"]
 
 
@@ -334,7 +342,8 @@ async def test_the_owner_sees_health_errors_and_backups(container: Container, ow
     async with browser(create_app(container)) as client:
         client.cookies.set("__Host-session", await sign_in(container, owner))
         health = (await client.get("/api/v1/operations/health")).json()
-        assert {p["name"]: p["running"] for p in health["processes"]} == {"api": True, "scheduler": False}
+        running = {p["name"]: p["running"] for p in health["processes"]}
+        assert running == {"api": True, "scheduler": False, "marketdata": False}
         assert health["versions"]["postgresql"].startswith("17")
         assert health["ok"] is False
         assert (await client.get("/api/v1/operations/errors")).json()[0]["count"] == 1

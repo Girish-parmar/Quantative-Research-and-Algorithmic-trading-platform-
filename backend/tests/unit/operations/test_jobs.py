@@ -45,3 +45,14 @@ async def test_a_job_can_wait_before_its_first_run() -> None:
         await asyncio.sleep(0.05)
     assert runs["now"] > 0
     assert runs["later"] == 0
+
+
+async def test_a_job_without_a_limit_is_not_stopped() -> None:
+    done = asyncio.Event()
+
+    async def long() -> None:
+        await asyncio.sleep(3 * FAST.total_seconds())
+        done.set()
+
+    async with run_jobs([Job("long", FAST, long, limit=None)]), asyncio.timeout(5):
+        await done.wait()

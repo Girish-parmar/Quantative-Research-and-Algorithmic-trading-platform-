@@ -93,6 +93,17 @@ services:
       redis: {condition: service_healthy}
     restart: unless-stopped
 
+  # Live prices and bars. Until a broker is connected, it only reports that it is running.
+  marketdata:
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.marketdata"]
+    environment: *backend-environment
+    volumes: ["../config:/config:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
   frontend:
     build:
       context: ../frontend

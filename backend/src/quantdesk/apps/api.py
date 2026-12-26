@@ -26,6 +26,7 @@ from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.logging import configure_logging
 from quantdesk.history.api import history_router
 from quantdesk.instruments.api import instruments_router
+from quantdesk.livedata.api import live_router
 from quantdesk.market_events.api import events_router
 from quantdesk.notifications.api import notifications_router
 from quantdesk.operations.api import operations_router
@@ -75,6 +76,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(
         history_router(container.history, container.downloads, container.calendar, container.clock)
     )
+    app.include_router(live_router(container.livedata, container.instruments, container.clock))
     app.include_router(parameters_router(container.parameters))
     app.include_router(notifications_router(container.notifications))
     app.include_router(operations_router(container.operations))

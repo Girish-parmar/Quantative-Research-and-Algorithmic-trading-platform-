@@ -4,6 +4,7 @@ import base64
 import binascii
 import tomllib
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
@@ -17,6 +18,8 @@ CONFIG_FILE_VARIABLE = "QUANTDESK_CONFIG_FILE"
 DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
 
 
+_LIMITS_FILE = "risk_limits.toml"
+_LIMITS = "order_limits"
 _SECRETS = {"password", "admin_password", "master_key", "email_password", "telegram_token"}
 
 
@@ -114,6 +117,17 @@ class HistorySettings(_Section):
     directory: Path
 
 
+class OrderLimits(_Section):
+    """Read from the owner's own file. Nothing else can set them."""
+
+    max_order_value: Decimal = Field(gt=0, le=1)
+    max_loss_per_trade: Decimal = Field(gt=0, le=1)
+    max_price_distance: Decimal = Field(gt=0, le=1)
+    max_price_age_seconds: int = Field(gt=0)
+    max_share_of_daily_volume: Decimal = Field(gt=0, le=1)
+    max_option_spread: Decimal = Field(gt=0, le=1)
+
+
 class LoggingSettings(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
@@ -128,11 +142,12 @@ class Settings(_Section):
     notifications: NotificationSettings
     operations: OperationsSettings
     history: HistorySettings
+    order_limits: OrderLimits
 
 
 def _read_file(path: Path) -> dict[str, Any]:
     try:
-        values = tomllib.loads(path.read_text(encoding="utf-8"))
+        values = tomllib.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
     except FileNotFoundError:
         raise ConfigError(f"settings file not found: {path}") from None
     except tomllib.TOMLDecodeError:
@@ -156,6 +171,9 @@ def _apply_environment(values: dict[str, Any], environment: Mapping[str, str]) -
 def load_settings(path: Path, environment: Mapping[str, str]) -> Settings:
     values = _read_file(path)
     _apply_environment(values, environment)
+    if _LIMITS in values:
+        raise ConfigError(f"order limits can only be set in {_LIMITS_FILE}")
+    values[_LIMITS] = _read_file(path.with_name(_LIMITS_FILE)).get("order", {})
     try:
         return Settings.model_validate(values)
     except ValidationError as error:

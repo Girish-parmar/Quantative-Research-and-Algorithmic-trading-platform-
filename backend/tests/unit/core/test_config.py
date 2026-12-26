@@ -1,4 +1,5 @@
 import base64
+import shutil
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from quantdesk.core.config import ConfigError, load_settings, settings_from_envi
 from quantdesk.core.domain import Mode
 
 DEFAULT = Path(__file__).resolve().parents[4] / "config/default.toml"
+LIMITS = DEFAULT.with_name("risk_limits.toml")
 SECRET = "planted-secret-value"  # noqa: S105
 KEY = base64.b64encode(bytes(range(32))).decode()
 ENV = {"QUANTDESK__DATABASE__PASSWORD": SECRET, "QUANTDESK__SECURITY__MASTER_KEY": KEY}
@@ -17,6 +19,7 @@ def changed(tmp_path: Path, old: str, new: str) -> Path:
     assert old in text
     path = tmp_path / "config.toml"
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    shutil.copy(LIMITS, tmp_path)
     return path
 
 
@@ -101,3 +104,18 @@ def test_the_owner_password_is_optional_and_hidden() -> None:
     assert load_settings(DEFAULT, ENV).database.admin_password is None
     settings = load_settings(DEFAULT, ENV | {"QUANTDESK__DATABASE__ADMIN_PASSWORD": SECRET})
     assert SECRET not in repr(settings)
+
+
+def test_the_order_limits_come_only_from_the_owners_file(tmp_path: Path) -> None:
+    limits = load_settings(DEFAULT, ENV).order_limits
+    assert (limits.max_price_age_seconds, str(limits.max_option_spread)) == (5, "0.10")
+    with pytest.raises(ConfigError, match="risk_limits"):
+        load_settings(DEFAULT, ENV | {"QUANTDESK__ORDER_LIMITS__MAX_PRICE_AGE_SECONDS": "600"})
+    with pytest.raises(ConfigError, match="risk_limits"):
+        load_settings(
+            changed(tmp_path, "[trading]", "[order_limits]\nmax_price_age_seconds = 600\n[trading]"), ENV
+        )
+    path = changed(tmp_path, "[trading]", "[trading]")
+    path.with_name("risk_limits.toml").unlink()
+    with pytest.raises(ConfigError, match="not found"):
+        load_settings(path, ENV)

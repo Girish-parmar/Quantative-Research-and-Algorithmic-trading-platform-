@@ -59,6 +59,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-051 | 2026-12-26 | T031 | Limits: 200 calls a minute for Alpaca. For Interactive Brokers 60 in 10 minutes, 5 in 2 seconds, and 15 seconds before the same question, for all bar sizes. | The [10-minute rule](https://interactivebrokers.github.io/tws-api/historical_limitations.html) is lifted for bars of a minute or more, but too many requests can still end the connection. |
 | D-052 | 2026-12-26 | T031 | A download works in parts of a week, or a year for daily bars *(my choice)*. The scheduler runs it and continues after a stop. | At most one part is lost. |
 | D-053 | 2026-12-26 | T031 | Hour bars are refused for both brokers. | Their hours do not start at 09:30, so they would not match our own bars. |
+| D-054 | 2026-12-26 | T033 | A bar is finished 2 seconds after its end *(my choice)*. A trade that arrives later is left out, and a finished bar never changes. | Strategies must see the same bar every time. Such a bar can differ a little from the bar in history. |
+| D-055 | 2026-12-26 | T033 | After every start or reconnect during trading hours, the missing minutes are a gap. New entries are blocked until the gap is filled from history. | Alpaca's free plan gives history only after 15 minutes, so with that plan the block lasts about 16 minutes. |
+| D-056 | 2026-12-26 | T033 | A newer trade does not make an older bid and ask fresh. The age is counted from the time at the exchange. | An order uses the bid and ask. |
+| D-057 | 2026-12-26 | T033 | The market data process has no price source until T064 and T065. All live prices are then "missing". | Made-up prices must never look like real ones. |
+| D-058 | 2026-12-26 | T033 | `[order]` in `config/risk_limits.toml` is read at every start. A setting or variable cannot replace it. | Only the owner changes the limits. |
 
 ## Library licences
 

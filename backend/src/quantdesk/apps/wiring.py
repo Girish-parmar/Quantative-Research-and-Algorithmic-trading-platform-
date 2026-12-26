@@ -1,6 +1,7 @@
 """The only place where adapters are chosen and connected."""
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from httpx import AsyncClient
@@ -16,14 +17,18 @@ from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import RedisSettings, Settings
 from quantdesk.core.database import Database
-from quantdesk.core.domain import TradingCalendar
+from quantdesk.core.domain import Bar, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
+from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
 from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
+from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
+from quantdesk.livedata.ports import PriceSource
+from quantdesk.livedata.service import LiveDataService
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
 from quantdesk.notifications.channels import build_channels
@@ -55,6 +60,10 @@ class Container:
     market_events: MarketEventService
     history: HistoryService
     downloads: Downloads
+    max_price_age: timedelta
+    livedata: LiveDataService
+    price_source: PriceSource | None
+    """None until a broker is connected (T064, T065). Until then every price is missing."""
     http: AsyncClient
     parameters: ParameterService
     notifications: NotificationService
@@ -110,6 +119,24 @@ def _alpaca_keys(secrets: SecretStore) -> Keys:
     return keys
 
 
+class RecentMinutes:
+    """Lets live prices fill a gap from a source of past prices."""
+
+    def __init__(self, source: HistorySource, instruments: InstrumentReader, clock: Clock) -> None:
+        self._source = source
+        self._instruments = instruments
+        self._clock = clock
+
+    async def minutes(self, instrument_id: UUID, start: datetime, end: datetime) -> list[Bar] | None:
+        now = self._clock.now()
+        if end > self._source.newest(now):
+            return None
+        item = await self._instruments.get(instrument_id, now)
+        symbol = await self._instruments.to_symbol(instrument_id, self._source.symbols, now)
+        fetched = await self._source.fetch(symbol, item.kind, Timeframe.M1, start, end)
+        return [bar.checked(instrument_id) for bar in fetched.bars]
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -127,7 +154,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     history = HistoryService(database, clock, instruments, calendar, store)
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
-    sources = {"alpaca": AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)}
+    alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
+    max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
+    minutes = RecentMinutes(alpaca, instruments, clock)
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -144,7 +173,10 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         calendar=calendar,
         market_events=MarketEventService(database, clock, instruments),
         history=history,
-        downloads=Downloads(database, clock, instruments, history, sources),
+        downloads=Downloads(database, clock, instruments, history, {"alpaca": alpaca}),
+        max_price_age=max_price_age,
+        livedata=LiveDataService(database, clock, calendar, max_price_age, minutes),
+        price_source=None,
         http=http,
         parameters=ParameterService(database, clock),
         notifications=notifications,

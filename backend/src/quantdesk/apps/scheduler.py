@@ -30,8 +30,8 @@ class Job:
     name: str
     every: timedelta
     run: Callable[[], Awaitable[object]]
-    limit: timedelta = 30 * _SECOND
-    """A run that takes longer is stopped and reported."""
+    limit: timedelta | None = 30 * _SECOND
+    """A run that takes longer is stopped and reported. None for work that never ends by itself."""
     first_after: timedelta = timedelta(0)
 
 
@@ -51,7 +51,7 @@ async def _repeat(job: Job) -> None:
     await asyncio.sleep(job.first_after.total_seconds())
     while True:
         try:
-            async with asyncio.timeout(job.limit.total_seconds()):
+            async with asyncio.timeout(job.limit.total_seconds() if job.limit else None):
                 await job.run()
         except Exception:
             _LOGGER.exception("job.failed", extra={"fields": {"job": job.name}})
@@ -95,26 +95,28 @@ def scheduler_jobs(container: Container) -> list[Job]:
     ]
 
 
-async def run(container: Container) -> None:
+async def run(container: Container, jobs: Iterable[Job], name: str) -> None:
+    """Work until the process is asked to stop."""
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    for name in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(name, stop.set)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(number, stop.set)
     try:
-        async with run_jobs(scheduler_jobs(container)):
-            log_event(_LOGGER, logging.INFO, "scheduler.started")
+        async with run_jobs(jobs):
+            log_event(_LOGGER, logging.INFO, "process.started", process=name)
             await stop.wait()
     finally:
         await container.close()
 
 
-def main() -> None:
+def start(name: str, jobs: Callable[[Container], list[Job]]) -> None:
+    """The same start for every background process."""
     settings = settings_from_environment(os.environ)
     configure_logging(settings.logging.level, code_version=quantdesk.__version__, mode=settings.trading.mode)
     container = build_container(settings)
     logging.getLogger().addHandler(container.operations.collector)
-    asyncio.run(run(container))
+    asyncio.run(run(container, jobs(container), name))
 
 
 if __name__ == "__main__":
-    main()
+    start("scheduler", scheduler_jobs)
