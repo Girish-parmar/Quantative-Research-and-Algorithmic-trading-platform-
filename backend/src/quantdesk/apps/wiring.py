@@ -14,9 +14,12 @@ from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import RedisSettings, Settings
 from quantdesk.core.database import Database
+from quantdesk.core.domain import TradingCalendar
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.instruments.service import InstrumentService
+from quantdesk.market_events.providers.us import UsCalendar
+from quantdesk.market_events.service import MarketEventService
 from quantdesk.notifications.channels import build_channels
 from quantdesk.notifications.service import NotificationService, Recipients
 from quantdesk.operations.health import HealthChecks
@@ -41,6 +44,8 @@ class Container:
     audit: AuditTrail
     users: UserService
     instruments: InstrumentService
+    calendar: TradingCalendar
+    market_events: MarketEventService
     parameters: ParameterService
     notifications: NotificationService
     operations: OperationsService
@@ -90,6 +95,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         database, clock, user_settings, build_channels(settings.notifications), _owners(access)
     )
     bus = RedisBus(redis)
+    instruments = InstrumentService(database)
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -102,7 +108,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         secrets=SecretStore(database, clock, box),
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
-        instruments=InstrumentService(database),
+        instruments=instruments,
+        calendar=UsCalendar(),
+        market_events=MarketEventService(database, clock, instruments),
         parameters=ParameterService(database, clock),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),

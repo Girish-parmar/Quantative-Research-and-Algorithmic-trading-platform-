@@ -45,6 +45,10 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-037 | 2026-12-26 | T025 | An error raises an alert when it is new, when it returns after an hour, or once a day while it lasts *(my choice)*. The rest is only counted. | Repeated errors must be grouped, not repeated. |
 | D-038 | 2026-12-26 | T025 | A daily backup is restored into a separate database and every table is counted before it is accepted. 14 are kept *(my choice)*. | A backup that was never restored is only a hope. |
 | D-039 | 2026-12-26 | T025 | Finished events are removed after 7 days, and the list of handled events after 30 *(my choice)*. An unfinished event always stays. | Closes U-006. |
+| D-040 | 2026-12-26 | Phase 3 | Phase 3 is built without the approval lock, as the owner asked. T032 was done before T030, because the data checks need the trading days. | T032 needs only T023, so the task order allows it. |
+| D-041 | 2026-12-26 | T032 | Trading days are calculated by rule for 2000 to 2029 and compared with the exchange's tables for [2025 to 2027](https://s2.q4cdn.com/154085107/files/doc_news/NYSE-Group-Announces-2025-2026-and-2027-Holiday-and-Early-Closings-Calendar-2024.pdf), [2026 to 2028](https://s2.q4cdn.com/154085107/files/doc_news/NYSE-Group-Announces-2026-2027-and-2028-Holiday-and-Early-Closings-Calendar-2025.pdf) and [2029](https://www.nyse.com/trade/hours-calendars). Years before 2025 are compared with the open-source package `exchange_calendars`. Other years are refused. | A wrong trading day damages every bar and signal. |
+| D-042 | 2026-12-26 | T032 | A change to an event adds a new version. The old one stays, with the time it was known. | A backtest must see what was known then, also when a date moved later. |
+| D-043 | 2026-12-26 | T032 | A closure that is announced later, such as a day of mourning, is entered as a market-wide halt. | It blocks trading at once, without new code. |
 
 ## Library licences
 
@@ -90,3 +94,5 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-010 | Open: if the whole computer stops, nothing on it can send an alert. An outside monitor is needed. The web page server is not watched either. | T101 |
 | U-011 | Open: backups are on the same computer as the database. Copy them elsewhere, and keep `MASTER_KEY` apart from them. | T101 |
 | U-012 | UNVERIFIED: Safari accepts the secure login cookie on `http://127.0.0.1`. | T090 |
+| U-013 | Open: the exchange's public list of halts can be read by our code, but nothing downloads it yet. The owner must accept the exchange's terms of use first. Until then a halt is entered by hand or comes from the broker (T064). | T064 |
+| U-014 | UNVERIFIED: trading hours and holidays of futures. The exchange's website refuses automatic reading. Until they are checked, futures prices are refused. | T065 |

@@ -31,7 +31,7 @@ packages = ["src/quantdesk"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests/integration"]
+pythonpath = ["tests/integration", "tests/fixtures"]
 addopts = "--strict-markers --strict-config --import-mode=importlib"
 filterwarnings = ["error"]
 anyio_mode = "auto"
@@ -50,7 +50,7 @@ ignore = ["TRY003"]
 [tool.mypy]
 strict = true
 files = ["src", "tests", "migrations"]
-mypy_path = "src:tests/integration"
+mypy_path = "src:tests/integration:tests/fixtures"
 explicit_package_bases = true
 
 [dependency-groups]
