@@ -1,0 +1,46 @@
+# Safe defaults. An unknown name here stops the application.
+# To change one value on one computer, set QUANTDESK__SECTION__NAME, for example QUANTDESK__API__PORT.
+# Passwords never go in this file. Your risk limits are in risk_limits.toml.
+
+[trading]
+mode = "paper"            # backtest or paper
+live_enabled = false      # the application refuses to start if this is true
+
+[database]
+host = "127.0.0.1"
+port = 5432
+name = "quantdesk"
+user = "quantdesk_app"     # limited: cannot change the audit trail
+admin_user = "quantdesk"   # owns the tables; used only for migrations and backups
+
+[redis]
+host = "127.0.0.1"
+port = 6379
+
+[api]
+host = "127.0.0.1"
+port = 8000
+max_request_bytes = 1048576     # 1 MiB (my choice)
+requests_per_minute = 300       # for each caller (my choice)
+allowed_origins = ["http://127.0.0.1:5173", "http://127.0.0.1:8080"]
+
+[logging]
+level = "INFO"
+
+[security]                      # all of these are my choice
+session_idle_minutes = 30
+session_hours = 12
+confirm_minutes = 10            # sensitive changes need a code entered this recently
+logins_per_minute = 10
+max_people = 5                  # you and close family
+
+[notifications]                 # empty means off
+email_host = ""
+email_port = 587
+email_user = ""
+email_from = ""
+
+[operations]
+backup_directory = "data/backups"
+backups_kept = 14               # my choice
+min_free_disk = 0.10            # my choice

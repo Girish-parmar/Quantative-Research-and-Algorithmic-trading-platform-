@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(/governance/**)",
+      "Edit(/tools/**)",
+      "Edit(/config/risk_limits.toml)",
+      "Edit(/config/gates.toml)",
+      "Edit(/CLAUDE.md)",
+      "Edit(/.claude/**)",
+      "Edit(/.github/**)",
+      "Edit(/docs/BUILD_PROMPT.md)",
+      "Edit(/docs/STRUCTURE.md)",
+      "Edit(/docs/TASKS.md)",
+      "Edit(/docs/LOW_LEVEL_DESIGN.md)",
+      "Edit(/docs/ANALYTICS_SPEC.md)",
+      "Edit(/docs/ERRORS_AND_IMPROVEMENT.md)",
+      "Edit(/docs/TEST_PLAN.md)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(python tools/audit.py lock *)",
+      "Bash(python3 tools/audit.py lock *)",
+      "Bash(git push --force *)"
+    ]
+  }
+}

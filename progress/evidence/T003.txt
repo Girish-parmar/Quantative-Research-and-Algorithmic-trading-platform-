@@ -1,0 +1,110 @@
+T003. Date: 2026-12-26T21:57:47Z
+Note: run with a second compose file that only adds the build sandbox's network certificate. 'dc' = docker compose --env-file <temporary file> -f infra/docker-compose.yml -f <that file>
+
+$ dc down
+ Container quantdesk-frontend-1 Stopping 
+ Container quantdesk-backend-1 Stopping 
+ Container quantdesk-frontend-1 Stopped 
+ Container quantdesk-frontend-1 Removing 
+ Container quantdesk-backend-1 Stopped 
+ Container quantdesk-backend-1 Removing 
+ Container quantdesk-frontend-1 Removed 
+ Container quantdesk-backend-1 Removed 
+ Container quantdesk-redis-1 Stopping 
+ Container quantdesk-postgres-1 Stopping 
+ Container quantdesk-postgres-1 Stopped 
+ Container quantdesk-postgres-1 Removing 
+ Container quantdesk-postgres-1 Removed 
+ Container quantdesk-redis-1 Stopped 
+ Container quantdesk-redis-1 Removing 
+ Container quantdesk-redis-1 Removed 
+ Network quantdesk_default Removing 
+ Network quantdesk_default Removed 
+
+$ dc up --build --detach --wait --quiet-build
+ Image quantdesk-backend Building 
+ Image quantdesk-frontend Building 
+ Image quantdesk-frontend Built 
+ Image quantdesk-backend Built 
+ Network quantdesk_default Creating 
+ Network quantdesk_default Created 
+ Container quantdesk-redis-1 Creating 
+ Container quantdesk-postgres-1 Creating 
+ Container quantdesk-frontend-1 Creating 
+ Container quantdesk-frontend-1 Created 
+ Container quantdesk-redis-1 Created 
+ Container quantdesk-postgres-1 Created 
+ Container quantdesk-backend-1 Creating 
+ Container quantdesk-backend-1 Created 
+ Container quantdesk-frontend-1 Starting 
+ Container quantdesk-postgres-1 Starting 
+ Container quantdesk-redis-1 Starting 
+ Container quantdesk-frontend-1 Started 
+ Container quantdesk-postgres-1 Started 
+ Container quantdesk-postgres-1 Waiting 
+ Container quantdesk-redis-1 Started 
+ Container quantdesk-redis-1 Waiting 
+ Container quantdesk-postgres-1 Healthy 
+ Container quantdesk-redis-1 Healthy 
+ Container quantdesk-backend-1 Starting 
+ Container quantdesk-backend-1 Started 
+ Container quantdesk-frontend-1 Waiting 
+ Container quantdesk-postgres-1 Waiting 
+ Container quantdesk-redis-1 Waiting 
+ Container quantdesk-backend-1 Waiting 
+ Container quantdesk-postgres-1 Healthy 
+ Container quantdesk-redis-1 Healthy 
+ Container quantdesk-frontend-1 Healthy 
+ Container quantdesk-backend-1 Healthy 
+
+$ dc ps --format table {{.Service}}\t{{.Status}}
+SERVICE    STATUS
+backend    Up 11 seconds (healthy)
+frontend   Up 17 seconds (healthy)
+postgres   Up 17 seconds (healthy)
+redis      Up 17 seconds (healthy)
+
+$ curl -s -o /dev/null -w frontend HTTP %{http_code}\n http://127.0.0.1:8080/
+frontend HTTP 200
+
+Failure check: with Redis stopped, the backend health check must fail
+
+$ dc exec -T redis redis-cli set drill kept
+OK
+
+$ dc stop redis
+ Container quantdesk-redis-1 Stopping 
+ Container quantdesk-redis-1 Stopped 
+redis.exceptions.ConnectionError: Error -2 connecting to redis:6379. Name or service not known.
+OK: health check failed
+
+$ dc up --detach --wait
+ Container quantdesk-postgres-1 Running 
+ Container quantdesk-backend-1 Running 
+ Container quantdesk-frontend-1 Running 
+ Container quantdesk-redis-1 Starting 
+ Container quantdesk-postgres-1 Waiting 
+ Container quantdesk-postgres-1 Healthy 
+ Container quantdesk-redis-1 Started 
+ Container quantdesk-redis-1 Waiting 
+ Container quantdesk-redis-1 Healthy 
+ Container quantdesk-redis-1 Waiting 
+ Container quantdesk-backend-1 Waiting 
+ Container quantdesk-frontend-1 Waiting 
+ Container quantdesk-postgres-1 Waiting 
+ Container quantdesk-frontend-1 Healthy 
+ Container quantdesk-backend-1 Healthy 
+ Container quantdesk-redis-1 Healthy 
+ Container quantdesk-postgres-1 Healthy 
+OK: healthy again
+Restart check: the value saved before the stop:
+
+$ dc exec -T redis redis-cli get drill
+kept
+
+$ dc exec -T redis redis-cli del drill
+1
+
+Without a password, startup must be refused:
+error while interpolating services.backend.environment.PGPASSWORD: required variable POSTGRES_PASSWORD is missing a value: Set POSTGRES_PASSWORD in .env
+error while interpolating services.postgres.environment.POSTGRES_PASSWORD: required variable POSTGRES_PASSWORD is missing a value: Set POSTGRES_PASSWORD in .env

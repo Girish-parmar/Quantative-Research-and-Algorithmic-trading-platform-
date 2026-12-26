@@ -1,0 +1,32 @@
+# Your limits. The builder cannot change this file. All values are starting guesses for you to confirm.
+# Percentages are shares of account equity: 0.01 means 1%.
+
+[live]
+enabled = false                  # change only at task T105
+require_approval_per_order = true
+
+[eligibility]
+# Set to true only after your bank and broker confirm that you may trade these from your country.
+options_confirmed = false
+futures_confirmed = false
+
+[order]
+max_order_value = 0.05
+max_loss_per_trade = 0.01
+max_price_distance = 0.02        # limit price against the current middle price
+max_price_age_seconds = 5
+max_share_of_daily_volume = 0.01
+max_option_spread = 0.10         # spread divided by middle price
+
+[portfolio]
+max_position = 0.10
+max_total_exposure = 1.00        # 1.00 means no borrowing
+max_futures_margin = 0.20
+max_loss_in_10_percent_move = 0.05
+allow_undefined_risk_options = false
+
+[loss]
+max_daily_loss = 0.02
+max_drawdown = 0.10
+max_orders_per_minute = 10
+max_entries_per_strategy_per_day = 5

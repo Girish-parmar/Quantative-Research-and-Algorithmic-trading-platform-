@@ -1,0 +1,54 @@
+name: checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pytest
+      - run: python -m pytest -q tools/test_audit.py
+      # LOCK_SEAL is a repository variable that only the owner sets.
+      - name: Compare with the owner's seal
+        env:
+          LOCK_SEAL: ${{ vars.LOCK_SEAL }}
+        run: |
+          test -n "$LOCK_SEAL" || { echo "The owner has not set LOCK_SEAL"; exit 1; }
+          python tools/audit.py check --seal "$LOCK_SEAL"
+  backend:
+    needs: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Backend checks
+        run: |
+          if [ ! -f backend/pyproject.toml ]; then echo "Backend not started"; exit 0; fi
+          cd backend
+          uv sync --locked
+          uv run ruff check .
+          uv run mypy src
+          uv run pytest -q
+  frontend:
+    needs: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Frontend checks
+        run: |
+          if [ ! -f frontend/package.json ]; then echo "Frontend not started"; exit 0; fi
+          cd frontend
+          npm ci
+          npm run lint
+          npm run build
+          npx playwright install --with-deps chromium
+          npm run test:e2e

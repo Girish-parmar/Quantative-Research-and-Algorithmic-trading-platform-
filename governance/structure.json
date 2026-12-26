@@ -1,0 +1,2728 @@
+{
+ "version": 1,
+ "package_root": "backend/src/quantdesk/",
+ "modules": {
+  "core": {
+   "purpose": "Shared types and plumbing: money, time, IDs, events, errors, configuration, logging, state machine",
+   "covers": "Error handling, middleware",
+   "may_import": []
+  },
+  "settings": {
+   "purpose": "User and system settings with history",
+   "covers": "Settings",
+   "may_import": [
+    "core"
+   ]
+  },
+  "access": {
+   "purpose": "Login, sessions, multi-factor login, roles, API keys, encrypted broker secrets, audit trail",
+   "covers": "Security and access",
+   "may_import": [
+    "core",
+    "settings"
+   ]
+  },
+  "users": {
+   "purpose": "User profiles; owner, trader and viewer roles; personal mode limits",
+   "covers": "User management",
+   "may_import": [
+    "core",
+    "access"
+   ]
+  },
+  "instruments": {
+   "purpose": "Symbols, contracts, option chains, tick sizes, multipliers, broker symbol mapping",
+   "covers": "Instrument management",
+   "may_import": [
+    "core"
+   ]
+  },
+  "parameters": {
+   "purpose": "Typed parameter definitions, ranges, versions and saved sets",
+   "covers": "Parameters management",
+   "may_import": [
+    "core"
+   ]
+  },
+  "market_events": {
+   "purpose": "Trading calendar, earnings, dividends, splits, policy dates, halts and trading restrictions",
+   "covers": "Event or ban list",
+   "may_import": [
+    "core",
+    "instruments"
+   ]
+  },
+  "history": {
+   "purpose": "Download, check, version and serve past data",
+   "covers": "Historical data management",
+   "may_import": [
+    "core",
+    "instruments"
+   ]
+  },
+  "livedata": {
+   "purpose": "Live prices, bar building, stale-price detection, gap filling",
+   "covers": "Live market data management",
+   "may_import": [
+    "core",
+    "instruments"
+   ]
+  },
+  "costs": {
+   "purpose": "Commission, exchange and regulatory fees, borrow and margin interest, by broker and date",
+   "covers": "Slippages management",
+   "may_import": [
+    "core",
+    "instruments"
+   ]
+  },
+  "slippage": {
+   "purpose": "Expected fill price from spread, depth, size and volatility; compares with real fills",
+   "covers": "Liquidity and slippage",
+   "may_import": [
+    "core",
+    "instruments"
+   ]
+  },
+  "indicators": {
+   "purpose": "Built-in and user indicators with one interface",
+   "covers": "Indicator creation",
+   "may_import": [
+    "core",
+    "parameters"
+   ]
+  },
+  "volatility": {
+   "purpose": "Implied, historical and forecast volatility, percentile and rank",
+   "covers": "Volatility management; IV, HV, FRV",
+   "may_import": [
+    "core",
+    "history",
+    "instruments",
+    "indicators"
+   ]
+  },
+  "features": {
+   "purpose": "Point-in-time model inputs, with a register of when each was known",
+   "covers": "Features engineering",
+   "may_import": [
+    "core",
+    "history",
+    "instruments",
+    "indicators",
+    "market_events",
+    "volatility"
+   ]
+  },
+  "options_analytics": {
+   "purpose": "Open interest, build-up, put-call ratios, unwinding, seasonality and rotation",
+   "covers": "Analytics and indicator calculator",
+   "may_import": [
+    "core",
+    "history",
+    "instruments",
+    "indicators",
+    "market_events",
+    "volatility"
+   ]
+  },
+  "scanner": {
+   "purpose": "Runs saved conditions across many instruments and ranks the results",
+   "covers": "Scanner management",
+   "may_import": [
+    "core",
+    "instruments",
+    "indicators",
+    "parameters",
+    "features",
+    "options_analytics",
+    "volatility",
+    "market_events"
+   ]
+  },
+  "sizing": {
+   "purpose": "Turns a signal into a quantity: fixed, volatility target, capped Kelly, risk per trade",
+   "covers": "Position size management",
+   "may_import": [
+    "core",
+    "instruments",
+    "parameters",
+    "volatility"
+   ]
+  },
+  "risk": {
+   "purpose": "Separate gate that every order must pass; it can only refuse or shrink",
+   "covers": "Risk management (separate)",
+   "may_import": [
+    "core",
+    "instruments",
+    "market_events",
+    "settings"
+   ]
+  },
+  "strategies": {
+   "purpose": "Strategy sets: entry, exit, adjustment, universal exit, versions and approval state",
+   "covers": "Strategy management; operations using parameters",
+   "may_import": [
+    "core",
+    "instruments",
+    "parameters",
+    "indicators",
+    "volatility",
+    "options_analytics",
+    "scanner",
+    "sizing"
+   ]
+  },
+  "brokers": {
+   "purpose": "One broker interface with interchangeable adapters",
+   "covers": "Broker management",
+   "may_import": [
+    "core",
+    "instruments",
+    "access"
+   ]
+  },
+  "portfolio": {
+   "purpose": "Accounts, cash, positions, profit and loss, Greeks, corporate actions",
+   "covers": "Portfolio management",
+   "may_import": [
+    "core",
+    "instruments",
+    "costs"
+   ]
+  },
+  "orders": {
+   "purpose": "Order life cycle, broker routing, reconciliation",
+   "covers": "Orders management",
+   "may_import": [
+    "core",
+    "instruments",
+    "risk",
+    "brokers",
+    "portfolio"
+   ]
+  },
+  "execution": {
+   "purpose": "The trading loop shared by backtest, paper and live",
+   "covers": "Entry, exit, adjustment in action",
+   "may_import": [
+    "core",
+    "instruments",
+    "market_events",
+    "slippage",
+    "sizing",
+    "risk",
+    "strategies",
+    "orders",
+    "portfolio"
+   ]
+  },
+  "performance": {
+   "purpose": "Portfolio and trade analytics",
+   "covers": "Trade analytics; portfolio analytics",
+   "may_import": [
+    "core",
+    "instruments",
+    "portfolio",
+    "costs"
+   ]
+  },
+  "backtest": {
+   "purpose": "Event-by-event tests using the same engine as live",
+   "covers": "Backtesting strategy",
+   "may_import": [
+    "core",
+    "instruments",
+    "history",
+    "market_events",
+    "costs",
+    "slippage",
+    "strategies",
+    "brokers",
+    "orders",
+    "portfolio",
+    "execution",
+    "performance"
+   ]
+  },
+  "validation": {
+   "purpose": "Decides if a result can be trusted; locks the final test",
+   "covers": "Advanced method to verify accuracy",
+   "may_import": [
+    "core",
+    "history",
+    "backtest",
+    "performance"
+   ]
+  },
+  "optimize": {
+   "purpose": "Parameter search and sensitivity maps",
+   "covers": "Optimization; strategy parameter analysis",
+   "may_import": [
+    "core",
+    "parameters",
+    "backtest",
+    "validation",
+    "performance"
+   ]
+  },
+  "portfolio_opt": {
+   "purpose": "Combines strategies and assets under limits",
+   "covers": "Portfolio optimization",
+   "may_import": [
+    "core",
+    "history",
+    "volatility",
+    "costs",
+    "performance",
+    "validation"
+   ]
+  },
+  "ml": {
+   "purpose": "Machine learning, neural networks and reinforcement learning, as signal sources only",
+   "covers": "Machine, deep and reinforcement learning; neural network",
+   "may_import": [
+    "core",
+    "history",
+    "features",
+    "parameters",
+    "costs",
+    "validation",
+    "performance"
+   ]
+  },
+  "notifications": {
+   "purpose": "Email, Telegram, browser and mobile alerts with priorities and quiet hours",
+   "covers": "Notification management",
+   "may_import": [
+    "core",
+    "settings"
+   ]
+  },
+  "emergency": {
+   "purpose": "Kill switch, cancel all, flatten, broker lockout",
+   "covers": "Emergency management",
+   "may_import": [
+    "core",
+    "settings",
+    "brokers",
+    "notifications"
+   ]
+  },
+  "operations": {
+   "purpose": "Health of processes, disk, memory, clock, broker link and software versions; error log",
+   "covers": "Hardware and software management",
+   "may_import": [
+    "core",
+    "settings",
+    "notifications"
+   ]
+  },
+  "automation": {
+   "purpose": "LATER: signed webhooks for n8n; can never create an order",
+   "covers": "Future scope of n8n",
+   "may_import": [
+    "core",
+    "access",
+    "notifications"
+   ]
+  }
+ },
+ "files": [
+  {
+   "path": "backend/src/quantdesk/core/money.py",
+   "purpose": "Decimal prices and amounts with currency",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/clock.py",
+   "purpose": "The only source of time; live, backtest and test clocks",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/ids.py",
+   "purpose": "Unique IDs and client order IDs",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/domain.py",
+   "purpose": "Bar, Quote, Signal, OrderIntent, Order, Fill, Position",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/events.py",
+   "purpose": "Typed events",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/bus.py",
+   "purpose": "Event bus port; in-memory version",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/redis_bus.py",
+   "purpose": "Redis Streams version for several processes",
+   "task": "T011",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/errors.py",
+   "purpose": "Error classes and codes",
+   "task": "T012",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/config.py",
+   "purpose": "Typed settings; unknown keys are errors",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/logging.py",
+   "purpose": "JSON logs with trace ID; secrets removed",
+   "task": "T012",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/retry.py",
+   "purpose": "Timeout, backoff and circuit breaker",
+   "task": "T012",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/state_machine.py",
+   "purpose": "Allowed transitions only",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/core/database.py",
+   "purpose": "Sessions, transactions and outbox",
+   "task": "T011",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/core/**",
+   "purpose": "Unit tests for core",
+   "task": "T010",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/settings/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T022",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/settings/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T022",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/settings/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T022",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/settings/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T022",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/settings/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T022",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/settings/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T022",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/settings/**",
+   "purpose": "Unit tests for settings",
+   "task": "T022",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/access/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/crypto.py",
+   "purpose": "Encrypts secrets; key held outside the database",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/access/audit_trail.py",
+   "purpose": "Append-only record of sensitive actions",
+   "task": "T020",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/access/**",
+   "purpose": "Unit tests for access",
+   "task": "T020",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/users/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T021",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/users/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T021",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/users/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T021",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/users/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T021",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/users/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T021",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/users/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T021",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/users/**",
+   "purpose": "Unit tests for users",
+   "task": "T021",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/chains.py",
+   "purpose": "Expiries and strikes",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/instruments/symbol_map.py",
+   "purpose": "Our ID to and from each broker's ID",
+   "task": "T023",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/instruments/**",
+   "purpose": "Unit tests for instruments",
+   "task": "T023",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/parameters/expressions.py",
+   "purpose": "Safe formulas; never uses eval",
+   "task": "T024",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/parameters/**",
+   "purpose": "Unit tests for parameters",
+   "task": "T024",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/providers/us.py",
+   "purpose": "US calendar, halts, short-sale restrictions",
+   "task": "T032",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/market_events/providers/india.py",
+   "purpose": "NSE calendar and F&O ban list",
+   "task": "T111",
+   "kind": "later"
+  },
+  {
+   "path": "backend/tests/unit/market_events/**",
+   "purpose": "Unit tests for market_events",
+   "task": "T032",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/history/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/quality.py",
+   "purpose": "Data checks that stop bad data",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/store.py",
+   "purpose": "Parquet files, hashes and DuckDB queries",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/providers/alpaca.py",
+   "purpose": "Alpaca bars and options",
+   "task": "T031",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/providers/ibkr.py",
+   "purpose": "Interactive Brokers bars",
+   "task": "T031",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/providers/csv_file.py",
+   "purpose": "Your own files",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/history/providers/synthetic.py",
+   "purpose": "Made-up data with known answers",
+   "task": "T030",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/history/**",
+   "purpose": "Unit tests for history",
+   "task": "T030",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/aggregator.py",
+   "purpose": "Ticks to bars",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/staleness.py",
+   "purpose": "Marks old prices as unusable",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/providers/alpaca.py",
+   "purpose": "Alpaca stream",
+   "task": "T064",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/providers/ibkr.py",
+   "purpose": "Interactive Brokers stream",
+   "task": "T065",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/livedata/providers/replay.py",
+   "purpose": "Plays history as if live",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/livedata/**",
+   "purpose": "Unit tests for livedata",
+   "task": "T033",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/costs/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T034",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/costs/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T034",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/costs/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T034",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/costs/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T034",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/costs/schedules/alpaca.json",
+   "purpose": "Fees with source and check date",
+   "task": "T034",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/costs/schedules/ibkr.json",
+   "purpose": "Fees with source and check date",
+   "task": "T034",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/costs/**",
+   "purpose": "Unit tests for costs",
+   "task": "T034",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/models.py",
+   "purpose": "Fixed, spread and square-root impact models",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/liquidity.py",
+   "purpose": "Liquidity score and refusal limits",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/slippage/calibration.py",
+   "purpose": "Fits the models to real fills",
+   "task": "T035",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/slippage/**",
+   "purpose": "Unit tests for slippage",
+   "task": "T035",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/registry.py",
+   "purpose": "Finds and versions indicators",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/builtin.py",
+   "purpose": "Moving averages, RSI, ATR, VWAP, Bollinger, ADX",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/custom.py",
+   "purpose": "Checks and loads user indicators",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/indicators/sandbox.py",
+   "purpose": "Runs user code in a limited process",
+   "task": "T040",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/indicators/**",
+   "purpose": "Unit tests for indicators",
+   "task": "T040",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/pricing.py",
+   "purpose": "Black-Scholes, American option price, Greeks, implied volatility",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/historical.py",
+   "purpose": "Close, Parkinson and Yang-Zhang estimates",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/forecast.py",
+   "purpose": "HAR and GARCH forecasts",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/volatility/percentile.py",
+   "purpose": "Percentile and range",
+   "task": "T041",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/volatility/**",
+   "purpose": "Unit tests for volatility",
+   "task": "T041",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/features/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/features/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/features/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/features/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/features/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/features/pipeline.py",
+   "purpose": "Fit on past data, apply later",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/features/leakage.py",
+   "purpose": "Finds features that use the future",
+   "task": "T042",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/features/**",
+   "purpose": "Unit tests for features",
+   "task": "T042",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/buildup.py",
+   "purpose": "Build-up and true build-up",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/pcr.py",
+   "purpose": "PCR and modified PCR",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/unwinding.py",
+   "purpose": "Highest open interest unwinding trigger",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/seasonality.py",
+   "purpose": "Month, weekday and expiry patterns",
+   "task": "T044",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/rotation.py",
+   "purpose": "Relative rotation, buy at low",
+   "task": "T044",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/options_analytics/signals.py",
+   "purpose": "Turns each measure into one common signal",
+   "task": "T043",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/options_analytics/**",
+   "purpose": "Unit tests for options_analytics",
+   "task": "T043",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/scanner/conditions.py",
+   "purpose": "Condition tree shared with strategies",
+   "task": "T045",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/scanner/**",
+   "purpose": "Unit tests for scanner",
+   "task": "T045",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/sizing/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T050",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/sizing/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T050",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/sizing/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T050",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/sizing/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T050",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/sizing/**",
+   "purpose": "Unit tests for sizing",
+   "task": "T050",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/rules/order_rules.py",
+   "purpose": "Price band, size, duplicate and stale price rules",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/rules/portfolio_rules.py",
+   "purpose": "Exposure, concentration, Greeks and margin rules",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/risk/rules/loss_rules.py",
+   "purpose": "Daily loss, drawdown and trade count rules",
+   "task": "T051",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/risk/**",
+   "purpose": "Unit tests for risk",
+   "task": "T051",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/schema.py",
+   "purpose": "The saved strategy format",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/evaluator.py",
+   "purpose": "Runs conditions on data known at that time",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/compiler.py",
+   "purpose": "Checks a visual strategy and turns it into rules",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/adjustments.py",
+   "purpose": "Repair once and repair continuous",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/lifecycle.py",
+   "purpose": "Draft to live approval states",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/strategies/python_api.py",
+   "purpose": "Interface for strategies written in Python",
+   "task": "T052",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/strategies/**",
+   "purpose": "Unit tests for strategies",
+   "task": "T052",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/capabilities.py",
+   "purpose": "What each broker and account can do",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/adapters/simulated.py",
+   "purpose": "Used by backtests and paper trading",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/adapters/alpaca.py",
+   "purpose": "Alpaca trading and order updates",
+   "task": "T064",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/adapters/ibkr.py",
+   "purpose": "Interactive Brokers through IB Gateway",
+   "task": "T065",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/brokers/rate_limit.py",
+   "purpose": "Shared limiter for each broker account",
+   "task": "T060",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/brokers/**",
+   "purpose": "Unit tests for brokers",
+   "task": "T060",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio/ledger.py",
+   "purpose": "Append-only record of every cash and position change",
+   "task": "T053",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/portfolio/**",
+   "purpose": "Unit tests for portfolio",
+   "task": "T053",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/lifecycle.py",
+   "purpose": "Order state machine",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/router.py",
+   "purpose": "The only code that calls a broker's submit",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/orders/reconcile.py",
+   "purpose": "Compares our records with the broker",
+   "task": "T061",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/orders/**",
+   "purpose": "Unit tests for orders",
+   "task": "T061",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/execution/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T062",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/execution/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T062",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/execution/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T062",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/execution/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T062",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/execution/engine.py",
+   "purpose": "Event to signal to size to risk to order",
+   "task": "T062",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/execution/algos.py",
+   "purpose": "Limit chase, TWAP, VWAP, tranches",
+   "task": "T066",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/execution/**",
+   "purpose": "Unit tests for execution",
+   "task": "T062",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/metrics.py",
+   "purpose": "Return, Sharpe, Sortino, drawdown, VaR",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/trades.py",
+   "purpose": "Win rate, expectancy, best and worst excursion",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/performance/attribution.py",
+   "purpose": "Profit split by strategy, cost and Greek",
+   "task": "T055",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/performance/**",
+   "purpose": "Unit tests for performance",
+   "task": "T055",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/backtest/vectorised.py",
+   "purpose": "Fast first look; never used for approval",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/backtest/**",
+   "purpose": "Unit tests for backtest",
+   "task": "T070",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/splits.py",
+   "purpose": "Walk-forward, purged and combinatorial splits",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/trials.py",
+   "purpose": "Append-only count of every setting tried",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/statistics.py",
+   "purpose": "Deflated Sharpe, bootstrap, overfitting probability",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/gates.py",
+   "purpose": "Pass marks and verdict",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/validation/holdout.py",
+   "purpose": "One-time final test lock",
+   "task": "T071",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/validation/**",
+   "purpose": "Unit tests for validation",
+   "task": "T071",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/search.py",
+   "purpose": "Grid, random and Bayesian search",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/optimize/sensitivity.py",
+   "purpose": "Neighbour stability and heatmaps",
+   "task": "T072",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/optimize/**",
+   "purpose": "Unit tests for optimize",
+   "task": "T072",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/portfolio_opt/methods.py",
+   "purpose": "Equal weight, inverse volatility, minimum variance, risk parity, HRP",
+   "task": "T073",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/portfolio_opt/**",
+   "purpose": "Unit tests for portfolio_opt",
+   "task": "T073",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/labels.py",
+   "purpose": "Labels that carry their answer date",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/classic.py",
+   "purpose": "Logistic regression, forest, boosting",
+   "task": "T080",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/neural.py",
+   "purpose": "Feed-forward, LSTM, small transformer",
+   "task": "T081",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/rl_env.py",
+   "purpose": "Trading environment with costs",
+   "task": "T082",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/rl_agents.py",
+   "purpose": "DQN and PPO",
+   "task": "T082",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/model_store.py",
+   "purpose": "Versioned models with data hash",
+   "task": "T083",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/serving.py",
+   "purpose": "Gives a signal; falls back to no signal",
+   "task": "T083",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/ml/drift.py",
+   "purpose": "Warns when inputs or results change",
+   "task": "T083",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/ml/**",
+   "purpose": "Unit tests for ml",
+   "task": "T080",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/notifications/channels.py",
+   "purpose": "One adapter per channel",
+   "task": "T056",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/notifications/**",
+   "purpose": "Unit tests for notifications",
+   "task": "T056",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/watchdog.py",
+   "purpose": "Separate process that acts when the main one is silent",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/emergency/runbook.py",
+   "purpose": "Steps and confirmations for each level",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/emergency/**",
+   "purpose": "Unit tests for emergency",
+   "task": "T063",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/health.py",
+   "purpose": "Checks and heartbeats",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/error_log.py",
+   "purpose": "Groups errors by fingerprint",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/operations/backups.py",
+   "purpose": "Backup and restore test",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/unit/operations/**",
+   "purpose": "Unit tests for operations",
+   "task": "T025",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/automation/models.py",
+   "purpose": "Domain classes; no database or web code",
+   "task": "T110",
+   "kind": "later"
+  },
+  {
+   "path": "backend/src/quantdesk/automation/ports.py",
+   "purpose": "Interfaces this module needs or offers",
+   "task": "T110",
+   "kind": "later"
+  },
+  {
+   "path": "backend/src/quantdesk/automation/service.py",
+   "purpose": "Use cases; the public entry point",
+   "task": "T110",
+   "kind": "later"
+  },
+  {
+   "path": "backend/src/quantdesk/automation/repository.py",
+   "purpose": "Database reads and writes",
+   "task": "T110",
+   "kind": "later"
+  },
+  {
+   "path": "backend/src/quantdesk/automation/api.py",
+   "purpose": "Web routes and request schemas",
+   "task": "T110",
+   "kind": "later"
+  },
+  {
+   "path": "backend/src/quantdesk/automation/errors.py",
+   "purpose": "This module's error classes",
+   "task": "T110",
+   "kind": "later"
+  },
+  {
+   "path": "backend/tests/unit/automation/**",
+   "purpose": "Unit tests for automation",
+   "task": "T110",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/api.py",
+   "purpose": "Web API, login, middleware, live updates to the browser",
+   "task": "T013",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/trader.py",
+   "purpose": "Runs strategies and orders; one process per broker account",
+   "task": "T062",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/marketdata.py",
+   "purpose": "Runs price streams and bar building",
+   "task": "T033",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/research.py",
+   "purpose": "Runs backtests, optimization and model training from a queue",
+   "task": "T070",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/scheduler.py",
+   "purpose": "Runs daily jobs: logins, downloads, reconciliation, reports",
+   "task": "T025",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/watchdog.py",
+   "purpose": "Independent emergency process",
+   "task": "T063",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/wiring.py",
+   "purpose": "The only place where adapters are chosen and connected",
+   "task": "T013",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/apps/middleware.py",
+   "purpose": "Trace ID, errors, login, rate limit, request size, audit",
+   "task": "T013",
+   "kind": "required"
+  },
+  {
+   "path": "backend/src/quantdesk/__init__.py",
+   "purpose": "Package marker",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "backend/pyproject.toml",
+   "purpose": "Dependencies and tool settings",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "backend/uv.lock",
+   "purpose": "Exact dependency versions",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "backend/alembic.ini",
+   "purpose": "Database migration settings",
+   "task": "T011",
+   "kind": "required"
+  },
+  {
+   "path": "backend/migrations/**",
+   "purpose": "Database changes, in order",
+   "task": "T011",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/tests/conftest.py",
+   "purpose": "Shared test helpers",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "backend/tests/fixtures/**",
+   "purpose": "Small checked data files",
+   "task": "T001",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/tests/contract/**",
+   "purpose": "One test set that every broker adapter must pass",
+   "task": "T060",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/tests/integration/**",
+   "purpose": "Database, queue and API tests",
+   "task": "T011",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/tests/scenario/**",
+   "purpose": "Failure and emergency tests",
+   "task": "T063",
+   "kind": "pattern"
+  },
+  {
+   "path": "backend/tests/golden/**",
+   "purpose": "Hand-calculated answers",
+   "task": "T034",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/package.json",
+   "purpose": "Dependencies and scripts",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/package-lock.json",
+   "purpose": "Exact versions",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/index.html",
+   "purpose": "Page shell",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/vite.config.ts",
+   "purpose": "Build settings",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/tsconfig.json",
+   "purpose": "Strict TypeScript",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/eslint.config.js",
+   "purpose": "Code checks",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/playwright.config.ts",
+   "purpose": "Browser test settings",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/public/**",
+   "purpose": "Icons and static files",
+   "task": "T002",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/main.tsx",
+   "purpose": "Start file",
+   "task": "T002",
+   "kind": "required"
+  },
+  {
+   "path": "frontend/src/app/**",
+   "purpose": "Routes, layout, login guard, error screens, emergency button",
+   "task": "T090",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/shared/**",
+   "purpose": "Buttons, tables, charts, number formats, API client",
+   "task": "T090",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/api/generated/**",
+   "purpose": "Client made from the API; never edited by hand",
+   "task": "T090",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/auth/**",
+   "purpose": "Login and multi-factor login",
+   "task": "T090",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/dashboard/**",
+   "purpose": "Account, positions, profit and loss, health",
+   "task": "T094",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/strategies/**",
+   "purpose": "Visual builder: sets, conditions, legs, adjustments, versions",
+   "task": "T091",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/parameters/**",
+   "purpose": "Edit and compare parameter sets",
+   "task": "T091",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/indicators/**",
+   "purpose": "Create and preview indicators",
+   "task": "T091",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/scanner/**",
+   "purpose": "Build scans and view results",
+   "task": "T092",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/analytics/**",
+   "purpose": "Open interest, PCR, volatility, seasonality, rotation",
+   "task": "T092",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/research/**",
+   "purpose": "Backtests, optimization, heatmaps, verdicts, models",
+   "task": "T093",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/portfolio/**",
+   "purpose": "Holdings, optimization, portfolio and trade analytics",
+   "task": "T094",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/orders/**",
+   "purpose": "Approve, track and cancel orders",
+   "task": "T095",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/risk/**",
+   "purpose": "Limits, usage and refusals",
+   "task": "T095",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/emergency/**",
+   "purpose": "Kill switch and its history",
+   "task": "T095",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/data/**",
+   "purpose": "Instruments, downloads, data quality, event list",
+   "task": "T096",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/brokers/**",
+   "purpose": "Connect accounts and see their status",
+   "task": "T096",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/notifications/**",
+   "purpose": "Alert rules and inbox",
+   "task": "T096",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/operations/**",
+   "purpose": "System health, error log, versions",
+   "task": "T096",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/src/features/settings/**",
+   "purpose": "Settings, users and security",
+   "task": "T096",
+   "kind": "pattern"
+  },
+  {
+   "path": "frontend/tests/e2e/**",
+   "purpose": "Browser tests of full journeys",
+   "task": "T100",
+   "kind": "pattern"
+  },
+  {
+   "path": "governance/structure.json",
+   "purpose": "This structure, readable by the audit tool",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "governance/tasks.json",
+   "purpose": "Task definitions",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "governance/lock.json",
+   "purpose": "Fingerprints of all locked files; created when you approve",
+   "task": "T000",
+   "kind": "later"
+  },
+  {
+   "path": "governance/RULES.md",
+   "purpose": "Do and don't rules",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "governance/AUDIT.md",
+   "purpose": "How auditing and change requests work",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "tools/audit.py",
+   "purpose": "Checks structure, tasks, rules and lock",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "tools/test_audit.py",
+   "purpose": "Tests for the audit tool",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "progress/status.json",
+   "purpose": "Task progress; the builder updates it",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "progress/evidence/**",
+   "purpose": "Saved test output for each finished task",
+   "task": "T000",
+   "kind": "pattern"
+  },
+  {
+   "path": "change_requests/**",
+   "purpose": "Proposed changes awaiting your decision",
+   "task": "T000",
+   "kind": "pattern"
+  },
+  {
+   "path": "docs/BUILD_PROMPT.md",
+   "purpose": "How to build the app",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/STRUCTURE.md",
+   "purpose": "Readable structure",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/TASKS.md",
+   "purpose": "Readable task list",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/LOW_LEVEL_DESIGN.md",
+   "purpose": "Interfaces, states and tables",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/ANALYTICS_SPEC.md",
+   "purpose": "Formula and signal for each measure",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/ERRORS_AND_IMPROVEMENT.md",
+   "purpose": "Error tracing and improvement process",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/TEST_PLAN.md",
+   "purpose": "How the web app is tested",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "docs/DECISIONS.md",
+   "purpose": "Design choices and unverified items",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "docs/ERROR_LOG.md",
+   "purpose": "Mistakes found, causes and the test added",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "docs/runbooks/**",
+   "purpose": "What to do when something breaks",
+   "task": "T103",
+   "kind": "pattern"
+  },
+  {
+   "path": "CLAUDE.md",
+   "purpose": "Standing instructions for the builder",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "README.md",
+   "purpose": "How to start",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": ".claude/settings.json",
+   "purpose": "Blocks edits to locked files",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": ".github/workflows/ci.yml",
+   "purpose": "Runs all checks on every change",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": ".gitignore",
+   "purpose": "Files never saved to version control",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": ".env.example",
+   "purpose": "Setting names without values",
+   "task": "T001",
+   "kind": "required"
+  },
+  {
+   "path": "infra/docker-compose.yml",
+   "purpose": "PostgreSQL, Redis and the apps on your computer",
+   "task": "T003",
+   "kind": "required"
+  },
+  {
+   "path": "infra/docker-compose.prod.yml",
+   "purpose": "Cloud server version",
+   "task": "T101",
+   "kind": "required"
+  },
+  {
+   "path": "infra/Dockerfile.backend",
+   "purpose": "Backend image",
+   "task": "T003",
+   "kind": "required"
+  },
+  {
+   "path": "infra/Dockerfile.frontend",
+   "purpose": "Frontend image",
+   "task": "T003",
+   "kind": "required"
+  },
+  {
+   "path": "infra/Caddyfile",
+   "purpose": "HTTPS and routing",
+   "task": "T101",
+   "kind": "required"
+  },
+  {
+   "path": "infra/backup.sh",
+   "purpose": "Encrypted backup",
+   "task": "T101",
+   "kind": "required"
+  },
+  {
+   "path": "config/default.toml",
+   "purpose": "Safe defaults; live trading off",
+   "task": "T010",
+   "kind": "required"
+  },
+  {
+   "path": "config/risk_limits.toml",
+   "purpose": "Your risk limits; locked",
+   "task": "T000",
+   "kind": "required"
+  },
+  {
+   "path": "config/gates.toml",
+   "purpose": "Your pass marks; locked",
+   "task": "T000",
+   "kind": "required"
+  }
+ ]
+}

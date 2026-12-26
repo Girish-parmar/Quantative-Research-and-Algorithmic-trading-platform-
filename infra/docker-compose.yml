@@ -1,0 +1,110 @@
+# Your computer only. First copy .env.example to .env and fill in the values. Then, from the project folder:
+#   docker compose --env-file .env -f infra/docker-compose.yml up --build --detach --wait
+# Every port is open to this computer only, never to the network.
+name: quantdesk
+
+x-backend-environment: &backend-environment
+  QUANTDESK_CONFIG_FILE: /config/default.toml
+  QUANTDESK__DATABASE__HOST: postgres
+  QUANTDESK__DATABASE__NAME: ${POSTGRES_DB:-quantdesk}
+  QUANTDESK__DATABASE__PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+  QUANTDESK__SECURITY__MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in .env}
+  QUANTDESK__REDIS__HOST: redis
+  QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see the ports of api
+  # Optional alerts. Add these names to .env to use them; the addresses are chosen in the settings.
+  QUANTDESK__NOTIFICATIONS__TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_HOST: ${EMAIL_HOST:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_PORT: ${EMAIL_PORT:-587}
+  QUANTDESK__NOTIFICATIONS__EMAIL_USER: ${EMAIL_USER:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_FROM: ${EMAIL_FROM:-}
+  QUANTDESK__NOTIFICATIONS__EMAIL_PASSWORD: ${EMAIL_PASSWORD:-}
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-quantdesk}
+      POSTGRES_DB: ${POSTGRES_DB:-quantdesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Brings the database to the newest version, then stops.
+  migrate:
+    build: &backend-build
+      context: ../backend
+      dockerfile: ../infra/Dockerfile.backend
+    command: ["alembic", "upgrade", "head"]
+    environment: &owner-environment
+      <<: *backend-environment
+      QUANTDESK__DATABASE__ADMIN_USER: ${POSTGRES_USER:-quantdesk}
+      QUANTDESK__DATABASE__ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: &backend-volumes ["../config:/config:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.api"]
+    environment: *backend-environment
+    volumes: *backend-volumes
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+      start_interval: 1s
+    restart: unless-stopped
+
+  # Background work: heartbeats, alerts, health checks, clean-up and a daily backup.
+  scheduler:
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.scheduler"]
+    environment:
+      <<: *owner-environment
+      QUANTDESK__OPERATIONS__BACKUP_DIRECTORY: /backups
+    volumes: ["../config:/config:ro", "backups:/backups"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../infra/Dockerfile.frontend
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
+  backups:

@@ -1,0 +1,20 @@
+# Pass marks for a strategy. The builder cannot change this file.
+
+[validation]
+min_closed_trades = 30                      # convention
+min_t_statistic = 2.0                       # convention
+min_deflated_sharpe_probability = 0.95      # convention
+max_overfitting_probability = 0.20          # my choice
+profitable_at_cost_multiple = 2.0           # my choice
+min_profitable_neighbours = 0.60            # my choice
+max_drawdown = 0.25                         # my choice
+must_beat_benchmark_sharpe = true           # course, MLT-04
+
+[random_data_test]
+runs = 200
+max_false_pass_rate = 0.05
+
+[paper]
+min_trading_days = 60
+max_slippage_multiple = 1.5
+max_unexplained_differences = 0

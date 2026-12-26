@@ -1,0 +1,14 @@
+# Build context: frontend/
+FROM node:22.24.0-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-fund --no-audit
+COPY index.html tsconfig.json vite.config.ts playwright.config.ts ./
+COPY public ./public
+COPY src ./src
+RUN npm run build
+
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+COPY --from=build /app/dist /srv
+USER 10001:10001
+CMD ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]

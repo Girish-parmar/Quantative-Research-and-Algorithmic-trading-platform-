@@ -1,0 +1,166 @@
+"""Typed settings: a TOML file, then QUANTDESK__SECTION__NAME variables. Unknown names stop startup."""
+
+import base64
+import binascii
+import tomllib
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+
+from quantdesk.core.domain import Mode
+from quantdesk.core.errors import ErrorCode, SystemProblem
+
+ENV_PREFIX = "QUANTDESK"
+CONFIG_FILE_VARIABLE = "QUANTDESK_CONFIG_FILE"
+DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
+
+
+_SECRETS = {"password", "admin_password", "master_key", "email_password", "telegram_token"}
+
+
+class ConfigError(SystemProblem):
+    """The settings are wrong. The message names the setting but never shows its value."""
+
+    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.SYSTEM_CONFIG,)
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class TradingSettings(_Section):
+    mode: Literal[Mode.BACKTEST, Mode.PAPER]
+    live_enabled: bool
+
+    @field_validator("live_enabled")
+    @classmethod
+    def _live_is_off(cls, value: bool) -> bool:
+        if value:
+            raise ValueError("live trading cannot be turned on here; it is the owner's decision in task T105")
+        return value
+
+
+class DatabaseSettings(_Section):
+    host: str
+    port: int = Field(ge=1, le=65535)
+    name: str
+    user: str
+    password: SecretStr
+    admin_user: str
+    admin_password: SecretStr | None = None
+    """Only the migration and backup processes receive this. The API never does."""
+
+
+class RedisSettings(_Section):
+    host: str
+    port: int = Field(ge=1, le=65535)
+
+
+class ApiSettings(_Section):
+    host: str
+    port: int = Field(ge=1, le=65535)
+    max_request_bytes: int = Field(gt=0)
+    requests_per_minute: int = Field(gt=0)
+    allowed_origins: tuple[str, ...]
+
+
+class SecuritySettings(_Section):
+    master_key: SecretStr
+    """32 bytes in base64. It encrypts stored secrets and is never saved in the database."""
+    session_idle_minutes: int = Field(ge=1, le=240)
+    session_hours: int = Field(ge=1, le=24)
+    confirm_minutes: int = Field(ge=1, le=60)
+    logins_per_minute: int = Field(ge=1, le=60)
+    max_people: int = Field(ge=1, le=20)
+
+    @field_validator("master_key")
+    @classmethod
+    def _is_32_bytes(cls, value: SecretStr) -> SecretStr:
+        try:
+            size = len(base64.b64decode(value.get_secret_value(), validate=True))
+        except binascii.Error:
+            size = 0
+        if size != 32:
+            raise ValueError("must be 32 random bytes in base64")
+        return value
+
+
+class NotificationSettings(_Section):
+    """An empty host or a missing token turns that channel off."""
+
+    email_host: str
+    email_port: int = Field(ge=1, le=65535)
+    email_user: str
+    email_from: str
+    email_password: SecretStr | None = None
+    telegram_token: SecretStr | None = None
+
+    @field_validator("email_password", "telegram_token")
+    @classmethod
+    def _empty_means_none(cls, value: SecretStr | None) -> SecretStr | None:
+        """Docker Compose passes a value that was not set as empty text."""
+        return value if value and value.get_secret_value() else None
+
+
+class OperationsSettings(_Section):
+    backup_directory: Path
+    backups_kept: int = Field(ge=1)
+    min_free_disk: float = Field(gt=0, lt=1)
+
+
+class LoggingSettings(_Section):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+
+class Settings(_Section):
+    trading: TradingSettings
+    database: DatabaseSettings
+    redis: RedisSettings
+    api: ApiSettings
+    logging: LoggingSettings
+    security: SecuritySettings
+    notifications: NotificationSettings
+    operations: OperationsSettings
+
+
+def _read_file(path: Path) -> dict[str, Any]:
+    try:
+        values = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ConfigError(f"settings file not found: {path}") from None
+    except tomllib.TOMLDecodeError:
+        raise ConfigError(f"settings file is not valid TOML: {path}") from None
+    for section, entries in values.items():
+        for name in _SECRETS & set(entries if isinstance(entries, dict) else ()):
+            raise ConfigError(f"{section}.{name} must come from the environment, not from a file")
+    return values
+
+
+def _apply_environment(values: dict[str, Any], environment: Mapping[str, str]) -> None:
+    for variable, value in environment.items():
+        if not variable.startswith(ENV_PREFIX) or variable == CONFIG_FILE_VARIABLE:
+            continue
+        parts = variable.lower().split("__")
+        if len(parts) != 3 or parts[0] != ENV_PREFIX.lower():
+            raise ConfigError(f"unknown setting: {variable}")
+        values.setdefault(parts[1], {})[parts[2]] = value
+
+
+def load_settings(path: Path, environment: Mapping[str, str]) -> Settings:
+    values = _read_file(path)
+    _apply_environment(values, environment)
+    try:
+        return Settings.model_validate(values)
+    except ValidationError as error:
+        problems = [
+            f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
+            for item in error.errors(include_input=False, include_context=False, include_url=False)
+        ]
+    raise ConfigError("; ".join(problems))
+
+
+def settings_from_environment(environment: Mapping[str, str]) -> Settings:
+    """Use the file named by QUANTDESK_CONFIG_FILE, or the one in this project."""
+    return load_settings(Path(environment.get(CONFIG_FILE_VARIABLE, DEFAULT_FILE)), environment)

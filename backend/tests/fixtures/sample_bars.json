@@ -1,0 +1,7 @@
+{
+  "note": "Made-up prices for tests. Not market data.",
+  "bars": [
+    {"start": "2025-01-02T14:30:00+00:00", "close": 100.10},
+    {"start": "2025-01-03T14:30:00+00:00", "close": 100.35}
+  ]
+}
