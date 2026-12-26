@@ -1,5 +1,7 @@
 """Typed settings: a TOML file, then QUANTDESK__SECTION__NAME variables. Unknown names stop startup."""
 
+import base64
+import binascii
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,6 +15,9 @@ from quantdesk.core.errors import ErrorCode, SystemProblem
 ENV_PREFIX = "QUANTDESK"
 CONFIG_FILE_VARIABLE = "QUANTDESK_CONFIG_FILE"
 DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
+
+
+_SECRETS = {"password", "admin_password", "master_key", "email_password", "telegram_token"}
 
 
 class ConfigError(SystemProblem):
@@ -43,6 +48,9 @@ class DatabaseSettings(_Section):
     name: str
     user: str
     password: SecretStr
+    admin_user: str
+    admin_password: SecretStr | None = None
+    """Only the migration and backup processes receive this. The API never does."""
 
 
 class RedisSettings(_Section):
@@ -58,6 +66,44 @@ class ApiSettings(_Section):
     allowed_origins: tuple[str, ...]
 
 
+class SecuritySettings(_Section):
+    master_key: SecretStr
+    """32 bytes in base64. It encrypts stored secrets and is never saved in the database."""
+    session_idle_minutes: int = Field(ge=1, le=240)
+    session_hours: int = Field(ge=1, le=24)
+    confirm_minutes: int = Field(ge=1, le=60)
+    logins_per_minute: int = Field(ge=1, le=60)
+    max_people: int = Field(ge=1, le=20)
+
+    @field_validator("master_key")
+    @classmethod
+    def _is_32_bytes(cls, value: SecretStr) -> SecretStr:
+        try:
+            size = len(base64.b64decode(value.get_secret_value(), validate=True))
+        except binascii.Error:
+            size = 0
+        if size != 32:
+            raise ValueError("must be 32 random bytes in base64")
+        return value
+
+
+class NotificationSettings(_Section):
+    """An empty host or a missing token turns that channel off."""
+
+    email_host: str
+    email_port: int = Field(ge=1, le=65535)
+    email_user: str
+    email_from: str
+    email_password: SecretStr | None = None
+    telegram_token: SecretStr | None = None
+
+
+class OperationsSettings(_Section):
+    backup_directory: Path
+    backups_kept: int = Field(ge=1)
+    min_free_disk: float = Field(gt=0, lt=1)
+
+
 class LoggingSettings(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
@@ -68,6 +114,9 @@ class Settings(_Section):
     redis: RedisSettings
     api: ApiSettings
     logging: LoggingSettings
+    security: SecuritySettings
+    notifications: NotificationSettings
+    operations: OperationsSettings
 
 
 def _read_file(path: Path) -> dict[str, Any]:
@@ -77,8 +126,9 @@ def _read_file(path: Path) -> dict[str, Any]:
         raise ConfigError(f"settings file not found: {path}") from None
     except tomllib.TOMLDecodeError:
         raise ConfigError(f"settings file is not valid TOML: {path}") from None
-    if "password" in values.get("database", {}):
-        raise ConfigError("database.password must come from the environment, not from a file")
+    for section, entries in values.items():
+        for name in _SECRETS & set(entries if isinstance(entries, dict) else ()):
+            raise ConfigError(f"{section}.{name} must come from the environment, not from a file")
     return values
 
 

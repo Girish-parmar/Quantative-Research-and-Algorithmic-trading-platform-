@@ -12,6 +12,7 @@ class ErrorCode(StrEnum):
     PARAM_OUT_OF_RANGE = "PARAM_OUT_OF_RANGE"
 
     ACCESS_DENIED = "ACCESS_DENIED"
+    ACCESS_CONFIRM_NEEDED = "ACCESS_CONFIRM_NEEDED"
     ACCESS_TOO_MANY_REQUESTS = "ACCESS_TOO_MANY_REQUESTS"
     LOGIN_EXPIRED = "LOGIN_EXPIRED"
 
@@ -94,6 +95,7 @@ class InputError(AppError):
 class AccessError(AppError):
     codes: ClassVar[tuple[ErrorCode, ...]] = (
         ErrorCode.ACCESS_DENIED,
+        ErrorCode.ACCESS_CONFIRM_NEEDED,
         ErrorCode.ACCESS_TOO_MANY_REQUESTS,
         ErrorCode.LOGIN_EXPIRED,
     )

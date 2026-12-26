@@ -1,5 +1,6 @@
 """Starts a temporary PostgreSQL and Redis with Docker Compose. Without Docker these tests fail."""
 
+import base64
 import os
 import secrets
 import subprocess
@@ -10,12 +11,14 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from integration_helpers import LIMIT, ORIGIN
 from redis.asyncio import Redis
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
+from quantdesk.apps.wiring import Container, build_container
 from quantdesk.core.clock import SimulatedClock
-from quantdesk.core.config import DatabaseSettings, RedisSettings
-from quantdesk.core.database import Database
+from quantdesk.core.config import DatabaseSettings, RedisSettings, Settings
+from quantdesk.core.database import Database, database_url, metadata
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -25,8 +28,11 @@ class Services:
 
     def __init__(self) -> None:
         self.password = secrets.token_hex(16)
+        self.app_password = secrets.token_hex(16)
         self._environment = os.environ | {
             "POSTGRES_PASSWORD": self.password,
+            "APP_DB_PASSWORD": self.app_password,
+            "MASTER_KEY": "unused-by-the-stores",
             "POSTGRES_PORT": "0",
             "REDIS_PORT": "0",
         }
@@ -50,8 +56,10 @@ class Services:
                 "host": "127.0.0.1",
                 "port": self.port("postgres", 5432),
                 "name": "quantdesk",
-                "user": "quantdesk",
-                "password": self.password,
+                "user": "quantdesk_app",
+                "password": self.app_password,
+                "admin_user": "quantdesk",
+                "admin_password": self.password,
             }
         )
 
@@ -90,15 +98,19 @@ def alembic_config(database_settings: DatabaseSettings) -> Config:
 async def database(database_settings: DatabaseSettings, alembic_config: Config) -> AsyncIterator[Database]:
     """An empty database at the newest version."""
     command.upgrade(alembic_config, "head")
+    names = ", ".join(table.name for table in metadata.sorted_tables)
+    owner = create_engine(database_url(database_settings, admin=True))
+    with owner.begin() as connection:
+        connection.execute(text(f"truncate {names} restart identity"))
+        connection.execute(text("drop table if exists effects"))
+        connection.execute(text("create table effects (event_id uuid)"))
+        connection.execute(text("grant select, insert on effects to quantdesk_app"))
     store = Database(database_settings)
-    async with store.transaction() as session:
-        await session.execute(text("truncate outbox, processed_events restart identity"))
-        await session.execute(text("drop table if exists effects"))
-        await session.execute(text("create table effects (event_id uuid)"))
     yield store
-    async with store.transaction() as session:
-        await session.execute(text("drop table effects"))
     await store.close()
+    with owner.begin() as connection:
+        connection.execute(text("drop table effects"))
+    owner.dispose()
 
 
 @pytest.fixture
@@ -112,3 +124,42 @@ async def redis(redis_settings: RedisSettings) -> AsyncIterator[Redis]:
 @pytest.fixture
 def clock() -> SimulatedClock:
     return SimulatedClock(datetime(2025, 1, 2, 14, 30, tzinfo=UTC))
+
+
+@pytest.fixture
+def settings(database_settings: DatabaseSettings, redis_settings: RedisSettings, tmp_path: Path) -> Settings:
+    return Settings.model_validate(
+        {
+            "trading": {"mode": "paper", "live_enabled": False},
+            "database": database_settings,
+            "redis": redis_settings,
+            "api": {
+                "host": "127.0.0.1",
+                "port": 8000,
+                "max_request_bytes": 1000,
+                "requests_per_minute": LIMIT,
+                "allowed_origins": (ORIGIN,),
+            },
+            "logging": {"level": "INFO"},
+            "security": {
+                "master_key": base64.b64encode(secrets.token_bytes(32)).decode(),
+                "session_idle_minutes": 30,
+                "session_hours": 12,
+                "confirm_minutes": 10,
+                "logins_per_minute": 60,
+                "max_people": 4,
+            },
+            "notifications": {"email_host": "", "email_port": 587, "email_user": "", "email_from": ""},
+            "operations": {"backup_directory": tmp_path, "backups_kept": 2, "min_free_disk": 0.01},
+        }
+    )
+
+
+@pytest.fixture
+async def container(
+    settings: Settings, database: Database, clock: SimulatedClock
+) -> AsyncIterator[Container]:
+    """Uses the empty database that the `database` fixture prepared."""
+    built = build_container(settings, clock)
+    yield built
+    await built.close()

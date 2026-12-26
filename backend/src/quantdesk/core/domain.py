@@ -1,5 +1,6 @@
 """Records shared by every module. Each one checks itself and cannot be changed."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -22,6 +23,44 @@ class Mode(StrEnum):
 class Side(StrEnum):
     BUY = "buy"
     SELL = "sell"
+
+
+class Permission(StrEnum):
+    """What a web route needs. A route that names none is always refused."""
+
+    PUBLIC = "public"
+    SIGNED_IN = "signed_in"
+    VIEW = "view"
+    TRADE = "trade"
+    RESEARCH = "research"
+    CHANGE_LIMITS = "change_limits"
+    MANAGE_BROKERS = "manage_brokers"
+    MANAGE_USERS = "manage_users"
+    MANAGE_SYSTEM = "manage_system"
+    READ_AUDIT = "read_audit"
+
+
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """The person who makes a request."""
+
+    user_id: UUID
+    session_id: UUID
+    name: str
+    role: str
+    permissions: frozenset[Permission]
+    confirmed_at: datetime
+    """When the second factor was last checked."""
+
+
+def requires[F: Callable[..., object]](permission: Permission) -> Callable[[F], F]:
+    """Mark a web route. The API process checks the mark before the route runs."""
+
+    def mark(route: F) -> F:
+        route.__dict__["permission"] = permission
+        return route
+
+    return mark
 
 
 class Purpose(StrEnum):

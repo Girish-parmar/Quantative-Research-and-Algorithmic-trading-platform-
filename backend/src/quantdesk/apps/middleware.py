@@ -1,12 +1,13 @@
 """Request handling around every route.
 
 The order is fixed in the design: trace ID, errors, size limit, safe headers and origins, login,
-rate limit, cross-site check, permission, audit. Login, permission and audit arrive with task T020.
+rate limit, cross-site check, permission, audit. The audit layer surrounds the permission check, so a
+refusal is recorded too.
 """
 
 import logging
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -18,8 +19,11 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from quantdesk.access.api import SESSION_COOKIE
+from quantdesk.access.audit_trail import AuditTrail
+from quantdesk.access.service import AccessService
+from quantdesk.apps.wiring import Container
 from quantdesk.core.clock import Clock
-from quantdesk.core.config import ApiSettings
 from quantdesk.core.errors import AccessError, AppError, ErrorCode, InputError, SystemProblem
 from quantdesk.core.ids import new_trace_id
 from quantdesk.core.logging import current_trace_id, log_event, trace_context
@@ -43,6 +47,7 @@ _STATUS = {
     ErrorCode.INPUT_TOO_LARGE: 413,
     ErrorCode.PARAM_OUT_OF_RANGE: 422,
     ErrorCode.ACCESS_DENIED: 403,
+    ErrorCode.ACCESS_CONFIRM_NEEDED: 403,
     ErrorCode.ACCESS_TOO_MANY_REQUESTS: 429,
     ErrorCode.LOGIN_EXPIRED: 401,
     ErrorCode.BROKER_DOWN: 503,
@@ -239,6 +244,26 @@ class SafeHeadersMiddleware:
         await self._app(scope, receive, send_with_headers)
 
 
+class LoginMiddleware:
+    """Finds out who is asking. It refuses nobody; the permission check does that."""
+
+    def __init__(self, app: ASGIApp, access: AccessService) -> None:
+        self._app = app
+        self._access = access
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            token = Request(scope).cookies.get(SESSION_COOKIE)
+            scope.setdefault("state", {})["principal"] = (
+                await self._access.principal(token) if token else None
+            )
+        await self._app(scope, receive, send)
+
+
+def _caller(scope: Scope) -> str:
+    return scope["client"][0] if scope.get("client") else "unknown"
+
+
 @dataclass(slots=True)
 class _Allowance:
     left: float
@@ -246,18 +271,27 @@ class _Allowance:
 
 
 class RateLimitMiddleware:
-    """Each caller has an allowance that refills steadily. One API process, so memory is enough."""
+    """Each caller has an allowance that refills steadily. One API process, so memory is enough.
 
-    def __init__(self, app: ASGIApp, clock: Clock, per_minute: int) -> None:
+    With a `prefix`, only changes sent to addresses that start with it are counted.
+    """
+
+    def __init__(self, app: ASGIApp, clock: Clock, per_minute: int, prefix: str = "") -> None:
         self._app = app
+        self._prefix = prefix
         self._clock = clock
         self._per_minute = per_minute
         self._callers: dict[str, _Allowance] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            self._count(scope["client"][0] if scope.get("client") else "unknown")
+        if scope["type"] == "http" and self._counts(scope):
+            self._count(_caller(scope))
         await self._app(scope, receive, send)
+
+    def _counts(self, scope: Scope) -> bool:
+        return not self._prefix or (
+            scope["path"].startswith(self._prefix) and scope["method"] not in _READ_ONLY
+        )
 
     def _count(self, caller: str) -> None:
         now = self._clock.now()
@@ -296,13 +330,73 @@ class CrossSiteMiddleware:
         await self._app(scope, receive, send)
 
 
-def install_middleware(app: FastAPI, settings: ApiSettings, clock: Clock) -> None:
+class AuditMiddleware:
+    """Records each change before it runs and how it ended. Without a record, nothing runs."""
+
+    def __init__(self, app: ASGIApp, audit: AuditTrail) -> None:
+        self._app = app
+        self._audit = audit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        is_change = scope["method"] not in _READ_ONLY
+        outcome = "unfinished"
+
+        async def watch(message: Message) -> None:
+            nonlocal outcome
+            if message["type"] == "http.response.start":
+                outcome = str(message["status"])
+            await send(message)
+
+        if is_change:
+            await self._record(scope, "started")
+        try:
+            await self._app(scope, receive, watch)
+        except Exception as error:
+            outcome = error.code if isinstance(error, AppError) else ErrorCode.SYSTEM_UNEXPECTED
+            raise
+        finally:
+            if is_change or outcome in {ErrorCode.ACCESS_DENIED, ErrorCode.ACCESS_CONFIRM_NEEDED}:
+                await self._record(scope, outcome)
+
+    async def _record(self, scope: Scope, outcome: str) -> None:
+        principal = scope["state"]["principal"]
+        await self._audit.record(
+            f"{scope['method']} {scope['path']}",
+            outcome,
+            user_id=principal.user_id if principal else None,
+            address=_caller(scope),
+        )
+
+
+def permission_check(access: AccessService) -> Callable[[Request], None]:
+    """Runs before every route. A route without a permission is closed."""
+
+    def check(request: Request) -> None:
+        endpoint = request.scope["route"].endpoint
+        access.check(request.state.principal, getattr(endpoint, "permission", None))
+
+    return check
+
+
+def install_middleware(app: FastAPI, container: Container) -> None:
     """FastAPI puts the last one added on the outside, so this list is in reverse."""
+    settings, clock = container.settings.api, container.clock
     origins = settings.allowed_origins
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_middleware(AuditMiddleware, audit=container.audit)
     app.add_middleware(CrossSiteMiddleware, allowed_origins=origins)
     app.add_middleware(RateLimitMiddleware, clock=clock, per_minute=settings.requests_per_minute)
+    app.add_middleware(
+        RateLimitMiddleware,
+        clock=clock,
+        per_minute=container.settings.security.logins_per_minute,
+        prefix="/api/v1/auth/",
+    )
+    app.add_middleware(LoginMiddleware, access=container.access)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

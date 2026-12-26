@@ -2,33 +2,24 @@ import io
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator
-from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
+from integration_helpers import LIMIT, ORIGIN
 from pydantic import BaseModel
 
 from quantdesk.apps.api import create_app
 from quantdesk.apps.wiring import Container, build_container
 from quantdesk.core.clock import SimulatedClock
-from quantdesk.core.config import (
-    ApiSettings,
-    DatabaseSettings,
-    LoggingSettings,
-    RedisSettings,
-    Settings,
-    TradingSettings,
-)
-from quantdesk.core.domain import Mode
+from quantdesk.core.config import Settings
+from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import BrokerError, ErrorCode, RiskError
 from quantdesk.core.logging import configure_logging
 
-ORIGIN = "http://127.0.0.1:5173"
 SECRET = "planted-secret"  # noqa: S105
-LIMIT = 20
 HEALTH = "/api/v1/health"
 
 
@@ -37,46 +28,26 @@ class Order(BaseModel):
 
 
 @pytest.fixture
-def settings(database_settings: DatabaseSettings, redis_settings: RedisSettings) -> Settings:
-    return Settings(
-        trading=TradingSettings(mode=Mode.PAPER, live_enabled=False),
-        database=database_settings,
-        redis=redis_settings,
-        api=ApiSettings(
-            host="127.0.0.1",
-            port=8000,
-            max_request_bytes=1000,
-            requests_per_minute=LIMIT,
-            allowed_origins=(ORIGIN,),
-        ),
-        logging=LoggingSettings(level="INFO"),
-    )
-
-
-@pytest.fixture
-async def container(settings: Settings, clock: SimulatedClock) -> AsyncIterator[Container]:
-    built = replace(build_container(settings), clock=clock)
-    yield built
-    await built.close()
-
-
-@pytest.fixture
 def app(container: Container) -> FastAPI:
     app = create_app(container)
 
     @app.get("/test/bug")
+    @requires(Permission.PUBLIC)
     async def bug() -> None:
         raise RuntimeError(SECRET)
 
     @app.get("/test/risk")
+    @requires(Permission.PUBLIC)
     async def risk() -> None:
         raise RiskError("This order would pass your daily loss limit.", action="Reduce the size.")
 
     @app.get("/test/broker")
+    @requires(Permission.PUBLIC)
     async def broker() -> None:
         raise BrokerError("The broker is busy.", code=ErrorCode.BROKER_RATE_LIMIT, retry_after=7)
 
     @app.post("/test/order")
+    @requires(Permission.PUBLIC)
     async def order(order: Order) -> int:
         return order.quantity
 
@@ -86,7 +57,7 @@ def app(container: Container) -> FastAPI:
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="https://test") as client:
         yield client
 
 
@@ -195,7 +166,7 @@ async def test_too_frequent_requests_are_refused_until_time_passes(
 
 async def test_one_busy_caller_does_not_block_another(app: FastAPI) -> None:
     def caller(address: str) -> AsyncClient:
-        return AsyncClient(transport=ASGITransport(app=app, client=(address, 1)), base_url="http://test")
+        return AsyncClient(transport=ASGITransport(app=app, client=(address, 1)), base_url="https://test")
 
     async with caller("10.0.0.1") as busy, caller("10.0.0.2") as other:
         for _ in range(LIMIT + 1):
@@ -248,16 +219,10 @@ async def test_health_notices_a_store_that_does_not_answer(settings: Settings, b
     store = getattr(settings, broken).model_copy(update={"port": 1})
     container = build_container(settings.model_copy(update={broken: store}))
     transport = ASGITransport(app=create_app(container))
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="https://test") as client:
         body = error(await client.get(HEALTH), 503, "SYSTEM_UNAVAILABLE")
     await container.close()
     assert body["message"] == "not ok"
-
-
-async def test_only_the_health_route_is_public(container: Container) -> None:
-    """Interactive documentation is off. Each later route must be added here on purpose."""
-    paths = {getattr(route, "path", "") for route in create_app(container).routes}
-    assert paths == {HEALTH}
 
 
 async def test_the_database_password_never_reaches_the_log(

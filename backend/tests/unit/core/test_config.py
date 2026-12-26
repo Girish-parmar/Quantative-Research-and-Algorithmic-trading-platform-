@@ -1,3 +1,4 @@
+import base64
 from pathlib import Path
 
 import pytest
@@ -7,7 +8,8 @@ from quantdesk.core.domain import Mode
 
 DEFAULT = Path(__file__).resolve().parents[4] / "config/default.toml"
 SECRET = "planted-secret-value"  # noqa: S105
-ENV = {"QUANTDESK__DATABASE__PASSWORD": SECRET}
+KEY = base64.b64encode(bytes(range(32))).decode()
+ENV = {"QUANTDESK__DATABASE__PASSWORD": SECRET, "QUANTDESK__SECURITY__MASTER_KEY": KEY}
 
 
 def changed(tmp_path: Path, old: str, new: str) -> Path:
@@ -86,3 +88,16 @@ def test_the_settings_file_can_be_chosen(tmp_path: Path) -> None:
     path = changed(tmp_path, "port = 8000", "port = 8001")
     assert settings_from_environment(ENV).api.port == 8000
     assert settings_from_environment(ENV | {"QUANTDESK_CONFIG_FILE": str(path)}).api.port == 8001
+
+
+@pytest.mark.parametrize("key", ["", "short", "!" * 44, base64.b64encode(b"x" * 31).decode()])
+def test_a_weak_master_key_is_refused_and_not_shown(key: str) -> None:
+    with pytest.raises(ConfigError, match="master_key") as caught:
+        load_settings(DEFAULT, ENV | {"QUANTDESK__SECURITY__MASTER_KEY": key})
+    assert not key or key not in str(caught.value)
+
+
+def test_the_owner_password_is_optional_and_hidden() -> None:
+    assert load_settings(DEFAULT, ENV).database.admin_password is None
+    settings = load_settings(DEFAULT, ENV | {"QUANTDESK__DATABASE__ADMIN_PASSWORD": SECRET})
+    assert SECRET not in repr(settings)

@@ -1,5 +1,6 @@
 """Web API process. Start it with: python -m quantdesk.apps.api"""
 
+import argparse
 import asyncio
 import os
 from collections.abc import AsyncIterator, Awaitable
@@ -7,16 +8,21 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
 import quantdesk
-from quantdesk.apps.middleware import install_middleware
+from quantdesk.access.api import access_router
+from quantdesk.access.errors import PersonRuleError
+from quantdesk.access.models import Role
+from quantdesk.apps.middleware import install_middleware, permission_check
 from quantdesk.apps.wiring import Container, build_container
 from quantdesk.core.config import settings_from_environment
+from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.logging import configure_logging
+from quantdesk.settings.api import settings_router
 
 _HEALTH_SECONDS = 2
 
@@ -38,23 +44,56 @@ def create_app(container: Container) -> FastAPI:
         yield
         await container.close()
 
-    app = FastAPI(title="QuantDesk", openapi_url=None, lifespan=lifespan)
-    install_middleware(app, container.settings.api, container.clock)
+    guard = Depends(permission_check(container.access))
+    app = FastAPI(title="QuantDesk", openapi_url=None, lifespan=lifespan, dependencies=[guard])
+    install_middleware(app, container)
 
     @app.get("/api/v1/health")
+    @requires(Permission.PUBLIC)
     async def health() -> dict[str, str]:
         """Public, so it says nothing about the cause."""
         await _check_stores(container)
         return {"status": "ok"}
 
+    app.include_router(access_router(container.access, container.audit))
+    app.include_router(settings_router(container.user_settings))
     return app
 
 
+async def run_command(container: Container, command: str, name: str) -> None:
+    """Make the first owner, or replace a lost phone or password. Needs access to this computer."""
+    if command == "create-owner":
+        invitation = await container.access.invite(name, Role.OWNER)
+    else:
+        found = [a.user_id for a in await container.access.accounts() if a.name.lower() == name.lower()]
+        if not found:
+            raise PersonRuleError("This person does not exist.")
+        invitation = await container.access.reset_login(found[0])
+    await container.audit.record(f"command line: {command}", "done", user_id=invitation.user_id, address=None)
+    print(f"Token: {invitation.token} (use it once within 24 hours, and share it with nobody else)")
+
+
+async def _run_and_close(container: Container, command: str, name: str) -> None:
+    try:
+        await run_command(container, command, name)
+    finally:
+        await container.close()
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(prog="python -m quantdesk.apps.api", description=__doc__)
+    commands = parser.add_subparsers(dest="command")
+    for command in ("create-owner", "reset-login"):
+        commands.add_parser(command).add_argument("name")
+    arguments = parser.parse_args()
     settings = settings_from_environment(os.environ)
     configure_logging(settings.logging.level, code_version=quantdesk.__version__, mode=settings.trading.mode)
+    container = build_container(settings)
+    if arguments.command:
+        asyncio.run(_run_and_close(container, arguments.command, arguments.name))
+        return
     uvicorn.run(
-        create_app(build_container(settings)),
+        create_app(container),
         host=settings.api.host,
         port=settings.api.port,
         log_config=None,

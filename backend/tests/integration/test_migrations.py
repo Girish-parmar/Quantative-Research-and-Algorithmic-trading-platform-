@@ -18,7 +18,7 @@ select indexname, indexdef from pg_indexes where schemaname = 'public' and table
 
 
 def schema(settings: DatabaseSettings) -> list[tuple[object, ...]]:
-    engine = create_engine(database_url(settings))
+    engine = create_engine(database_url(settings, admin=True))
     with engine.connect() as connection:
         rows = [tuple(row) for query in (COLUMNS, INDEXES) for row in connection.execute(text(query))]
     engine.dispose()
@@ -45,7 +45,7 @@ def test_every_migration_goes_up_and_down(
 
 def test_migrations_match_the_code(alembic_config: Config, database_settings: DatabaseSettings) -> None:
     command.upgrade(alembic_config, "head")
-    engine = create_engine(database_url(database_settings))
+    engine = create_engine(database_url(database_settings, admin=True))
     with engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection), metadata) == []
     engine.dispose()

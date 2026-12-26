@@ -1,7 +1,16 @@
-# Your computer only. First copy .env.example to .env and set POSTGRES_PASSWORD. Then, from the project folder:
+# Your computer only. First copy .env.example to .env and fill in the values. Then, from the project folder:
 #   docker compose --env-file .env -f infra/docker-compose.yml up --build --detach --wait
 # Every port is open to this computer only, never to the network.
 name: quantdesk
+
+x-backend-environment: &backend-environment
+  QUANTDESK_CONFIG_FILE: /config/default.toml
+  QUANTDESK__DATABASE__HOST: postgres
+  QUANTDESK__DATABASE__NAME: ${POSTGRES_DB:-quantdesk}
+  QUANTDESK__DATABASE__PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+  QUANTDESK__SECURITY__MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in .env}
+  QUANTDESK__REDIS__HOST: redis
+  QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see the ports of api
 
 services:
   postgres:
@@ -37,14 +46,10 @@ services:
       context: ../backend
       dockerfile: ../infra/Dockerfile.backend
     command: ["alembic", "upgrade", "head"]
-    environment: &backend-environment
-      QUANTDESK_CONFIG_FILE: /config/default.toml
-      QUANTDESK__DATABASE__HOST: postgres
-      QUANTDESK__DATABASE__NAME: ${POSTGRES_DB:-quantdesk}
-      QUANTDESK__DATABASE__USER: ${POSTGRES_USER:-quantdesk}
-      QUANTDESK__DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      QUANTDESK__REDIS__HOST: redis
-      QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see ports below
+    environment:
+      <<: *backend-environment
+      QUANTDESK__DATABASE__ADMIN_USER: ${POSTGRES_USER:-quantdesk}
+      QUANTDESK__DATABASE__ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes: &backend-volumes ["../config:/config:ro"]
     depends_on:
       postgres: {condition: service_healthy}

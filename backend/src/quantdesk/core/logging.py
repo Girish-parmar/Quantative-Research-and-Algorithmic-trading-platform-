@@ -61,7 +61,8 @@ def log_event(logger: logging.Logger, level: int, event: str, **fields: Any) -> 
     logger.log(level, "%s", event, extra={"fields": fields})
 
 
-def _clean_text(text: str) -> str:
+def clean_text(text: str) -> str:
+    """Remove registered secrets, and anything that looks like one."""
     for secret in sorted(_secrets, key=len, reverse=True):
         text = text.replace(secret, REMOVED)
     for pattern, replacement in _SHAPES:
@@ -81,10 +82,10 @@ def _clean(value: Any) -> Any:
     if value is None or isinstance(value, bool | int | float):
         return value
     if isinstance(value, Mapping):
-        return {_clean_text(str(name)): _clean_field(str(name), item) for name, item in value.items()}
+        return {clean_text(str(name)): _clean_field(str(name), item) for name, item in value.items()}
     if isinstance(value, list | tuple | set | frozenset):
         return [_clean(item) for item in value]
-    return _clean_text(str(value))
+    return clean_text(str(value))
 
 
 class JsonFormatter(logging.Formatter):
@@ -95,14 +96,14 @@ class JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         line = _clean(getattr(record, "fields", {}))
         if record.exc_info:
-            line["error"] = _clean_text(self.formatException(record.exc_info))
+            line["error"] = clean_text(self.formatException(record.exc_info))
             if isinstance(record.exc_info[1], AppError):
                 line["error_code"] = record.exc_info[1].code
         line |= {
             "time": datetime.fromtimestamp(record.created, UTC).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "module": record.name,
-            "event": _clean_text(record.getMessage()),
+            "event": clean_text(record.getMessage()),
             "trace_id": current_trace_id(),
             **self._process,
         }

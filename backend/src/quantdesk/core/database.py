@@ -30,7 +30,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock
-from quantdesk.core.config import DatabaseSettings
+from quantdesk.core.config import ConfigError, DatabaseSettings
 from quantdesk.core.events import Event, event_from_json
 
 _CONNECT_SECONDS = 5
@@ -73,11 +73,15 @@ class ProcessedEventRow(Base):
     processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-def database_url(settings: DatabaseSettings) -> URL:
+def database_url(settings: DatabaseSettings, *, admin: bool = False) -> URL:
+    """The application signs in with a limited user. Only migrations and backups use the owner."""
+    password = settings.admin_password if admin else settings.password
+    if password is None:
+        raise ConfigError("database.admin_password is needed for this step")
     return URL.create(
         "postgresql+psycopg",
-        username=settings.user,
-        password=settings.password.get_secret_value(),
+        username=settings.admin_user if admin else settings.user,
+        password=password.get_secret_value(),
         host=settings.host,
         port=settings.port,
         database=settings.name,
