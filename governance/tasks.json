@@ -1,0 +1,802 @@
+{
+ "version": 1,
+ "tasks": [
+  {
+   "id": "T000",
+   "phase": "0. Foundation",
+   "title": "Install the governance pack and record your approval lock",
+   "depends_on": [],
+   "done_when": [
+    "audit check passes on the empty project",
+    "You have run the lock command and kept the seal"
+   ]
+  },
+  {
+   "id": "T001",
+   "phase": "0. Foundation",
+   "title": "Backend project, dependency lock, test runner, decision log",
+   "depends_on": [
+    "T000"
+   ],
+   "done_when": [
+    "A sample test passes in a clean environment",
+    "Lint and type checks pass"
+   ]
+  },
+  {
+   "id": "T002",
+   "phase": "0. Foundation",
+   "title": "Frontend project with strict TypeScript",
+   "depends_on": [
+    "T000"
+   ],
+   "done_when": [
+    "The page builds and one browser test opens it"
+   ]
+  },
+  {
+   "id": "T003",
+   "phase": "0. Foundation",
+   "title": "Local PostgreSQL, Redis and app containers",
+   "depends_on": [
+    "T001",
+    "T002"
+   ],
+   "done_when": [
+    "One command starts everything",
+    "Health checks turn green"
+   ]
+  },
+  {
+   "id": "T010",
+   "phase": "1. Core",
+   "title": "Core types: money, clock, IDs, events, in-memory bus, configuration, state machine",
+   "depends_on": [
+    "T001"
+   ],
+   "done_when": [
+    "Money never uses float",
+    "A forbidden state change raises an error",
+    "An unknown setting stops startup"
+   ]
+  },
+  {
+   "id": "T011",
+   "phase": "1. Core",
+   "title": "Database, migrations, outbox and Redis bus",
+   "depends_on": [
+    "T003",
+    "T010"
+   ],
+   "done_when": [
+    "A crash between save and publish loses no event",
+    "A repeated event has no second effect",
+    "Every migration goes up and down"
+   ]
+  },
+  {
+   "id": "T012",
+   "phase": "1. Core",
+   "title": "Error classes, safe logging, retry and circuit breaker",
+   "depends_on": [
+    "T010"
+   ],
+   "done_when": [
+    "A planted secret never appears in logs",
+    "A timed-out order call is never retried blindly"
+   ]
+  },
+  {
+   "id": "T013",
+   "phase": "1. Core",
+   "title": "API app, middleware and wiring",
+   "depends_on": [
+    "T011",
+    "T012"
+   ],
+   "done_when": [
+    "Every error uses the one error format with a trace ID",
+    "Oversized and too frequent requests are refused"
+   ]
+  },
+  {
+   "id": "T020",
+   "phase": "2. Accounts and reference data",
+   "title": "Login, multi-factor login, roles, encrypted broker secrets, audit trail",
+   "depends_on": [
+    "T013",
+    "T022"
+   ],
+   "done_when": [
+    "Permission test covers every route",
+    "The database holds no readable secret",
+    "The audit trail cannot be updated or deleted by the app"
+   ]
+  },
+  {
+   "id": "T021",
+   "phase": "2. Accounts and reference data",
+   "title": "User management with a personal-mode limit",
+   "depends_on": [
+    "T020"
+   ],
+   "done_when": [
+    "A viewer cannot trade or change limits"
+   ]
+  },
+  {
+   "id": "T022",
+   "phase": "2. Accounts and reference data",
+   "title": "Settings with history",
+   "depends_on": [
+    "T013"
+   ],
+   "done_when": [
+    "Each change shows who, when, old and new value"
+   ]
+  },
+  {
+   "id": "T023",
+   "phase": "2. Accounts and reference data",
+   "title": "Instruments, option chains and broker symbol mapping",
+   "depends_on": [
+    "T011"
+   ],
+   "done_when": [
+    "A symbol maps to each broker and back without loss",
+    "Adjusted and expired option contracts are handled"
+   ]
+  },
+  {
+   "id": "T024",
+   "phase": "2. Accounts and reference data",
+   "title": "Parameters with types, ranges, versions and safe formulas",
+   "depends_on": [
+    "T010"
+   ],
+   "done_when": [
+    "Out-of-range values are refused",
+    "A formula cannot reach files, network or Python internals"
+   ]
+  },
+  {
+   "id": "T025",
+   "phase": "2. Accounts and reference data",
+   "title": "Health checks, error log, scheduler and backup service",
+   "depends_on": [
+    "T013",
+    "T022",
+    "T056"
+   ],
+   "done_when": [
+    "A stopped process raises an alert within 60 seconds",
+    "Repeated errors are grouped, not repeated"
+   ]
+  },
+  {
+   "id": "T030",
+   "phase": "3. Market data and costs",
+   "title": "History store, data checks, CSV and synthetic data",
+   "depends_on": [
+    "T023"
+   ],
+   "done_when": [
+    "Each planted data error is caught",
+    "A changed raw file is refused",
+    "Results are the same on every run"
+   ]
+  },
+  {
+   "id": "T031",
+   "phase": "3. Market data and costs",
+   "title": "Alpaca and Interactive Brokers history downloads",
+   "depends_on": [
+    "T030",
+    "T020"
+   ],
+   "done_when": [
+    "Recorded-response tests pass without a network",
+    "Limits are respected and a stopped download resumes",
+    "Missing history is reported, never filled silently"
+   ]
+  },
+  {
+   "id": "T032",
+   "phase": "3. Market data and costs",
+   "title": "Trading calendar, events, halts and restrictions",
+   "depends_on": [
+    "T023"
+   ],
+   "done_when": [
+    "Daylight saving and half days are correct",
+    "An event is never visible before it was announced"
+   ]
+  },
+  {
+   "id": "T033",
+   "phase": "3. Market data and costs",
+   "title": "Live prices, bars, replay and stale-price detection",
+   "depends_on": [
+    "T011",
+    "T023",
+    "T032"
+   ],
+   "done_when": [
+    "Replay gives the same bars as history",
+    "A stale price is marked and blocks new entries",
+    "Reconnect fills the gap"
+   ]
+  },
+  {
+   "id": "T034",
+   "phase": "3. Market data and costs",
+   "title": "Cost schedules for both brokers",
+   "depends_on": [
+    "T023"
+   ],
+   "done_when": [
+    "Hand-calculated orders match to the cent",
+    "Each fee has a source and check date"
+   ]
+  },
+  {
+   "id": "T035",
+   "phase": "3. Market data and costs",
+   "title": "Slippage and liquidity models",
+   "depends_on": [
+    "T030",
+    "T034"
+   ],
+   "done_when": [
+    "A larger order never gets a better modelled price",
+    "Illiquid contracts are refused"
+   ]
+  },
+  {
+   "id": "T040",
+   "phase": "4. Indicators and analytics",
+   "title": "Indicator registry, built-in indicators and safe custom indicators",
+   "depends_on": [
+    "T024",
+    "T030"
+   ],
+   "done_when": [
+    "Built-ins match reference values",
+    "An indicator that uses the future is caught",
+    "Custom code cannot reach network or files"
+   ]
+  },
+  {
+   "id": "T041",
+   "phase": "4. Indicators and analytics",
+   "title": "Volatility: implied, historical, forecast, percentile",
+   "depends_on": [
+    "T040"
+   ],
+   "done_when": [
+    "Put-call parity and numerical Greeks agree",
+    "Bad quotes give no value, not a wrong value"
+   ]
+  },
+  {
+   "id": "T042",
+   "phase": "4. Indicators and analytics",
+   "title": "Feature pipeline and leak finder",
+   "depends_on": [
+    "T041",
+    "T032"
+   ],
+   "done_when": [
+    "Results on cut data equal the full run",
+    "Fitting on future data is impossible through the public interface"
+   ]
+  },
+  {
+   "id": "T043",
+   "phase": "4. Indicators and analytics",
+   "title": "Open interest build-up, PCR, unwinding trigger",
+   "depends_on": [
+    "T041",
+    "T032"
+   ],
+   "done_when": [
+    "All cases in the analytics specification pass",
+    "Each reading shows its data date",
+    "Signals start as research only"
+   ]
+  },
+  {
+   "id": "T044",
+   "phase": "4. Indicators and analytics",
+   "title": "Seasonality and rotation",
+   "depends_on": [
+    "T040",
+    "T032"
+   ],
+   "done_when": [
+    "Every pattern shows its sample size",
+    "Multiple testing is corrected"
+   ]
+  },
+  {
+   "id": "T045",
+   "phase": "4. Indicators and analytics",
+   "title": "Scanner",
+   "depends_on": [
+    "T042",
+    "T043",
+    "T044"
+   ],
+   "done_when": [
+    "The same conditions give the same answer in scanner and strategy",
+    "500 instruments finish within the time budget"
+   ]
+  },
+  {
+   "id": "T050",
+   "phase": "5. Strategy, risk and portfolio",
+   "title": "Position sizing",
+   "depends_on": [
+    "T041"
+   ],
+   "done_when": [
+    "Size never exceeds cash, limit or liquidity",
+    "Bad inputs give zero size"
+   ]
+  },
+  {
+   "id": "T051",
+   "phase": "5. Strategy, risk and portfolio",
+   "title": "Risk engine and rules",
+   "depends_on": [
+    "T032",
+    "T022"
+   ],
+   "done_when": [
+    "Each rule has allow, shrink and refuse tests",
+    "A failing rule refuses the order",
+    "Orders that only reduce risk are still allowed"
+   ]
+  },
+  {
+   "id": "T052",
+   "phase": "5. Strategy, risk and portfolio",
+   "title": "Strategies: sets, entry, exit, adjustment, universal exit, versions, approval states",
+   "depends_on": [
+    "T045",
+    "T050"
+   ],
+   "done_when": [
+    "Repair once fires once, even after a restart",
+    "An approved version cannot be edited",
+    "Stop looping halts repeated entries"
+   ]
+  },
+  {
+   "id": "T053",
+   "phase": "5. Strategy, risk and portfolio",
+   "title": "Portfolio ledger, positions and profit",
+   "depends_on": [
+    "T034"
+   ],
+   "done_when": [
+    "The ledger always balances",
+    "Partial fills, splits and assignment match hand calculations"
+   ]
+  },
+  {
+   "id": "T055",
+   "phase": "5. Strategy, risk and portfolio",
+   "title": "Trade and portfolio analytics",
+   "depends_on": [
+    "T053"
+   ],
+   "done_when": [
+    "Metrics match hand calculations",
+    "Too few trades is shown as weak evidence"
+   ]
+  },
+  {
+   "id": "T056",
+   "phase": "5. Strategy, risk and portfolio",
+   "title": "Notifications",
+   "depends_on": [
+    "T022"
+   ],
+   "done_when": [
+    "Critical alerts ignore quiet hours",
+    "One failed channel falls back to another"
+   ]
+  },
+  {
+   "id": "T060",
+   "phase": "6. Orders and brokers",
+   "title": "Broker interface, simulated broker and contract tests",
+   "depends_on": [
+    "T023",
+    "T020",
+    "T035"
+   ],
+   "done_when": [
+    "The simulated broker passes every contract test",
+    "Rejects, partial fills and late messages are simulated"
+   ]
+  },
+  {
+   "id": "T061",
+   "phase": "6. Orders and brokers",
+   "title": "Orders: life cycle, router, reconciliation",
+   "depends_on": [
+    "T051",
+    "T053",
+    "T060"
+   ],
+   "done_when": [
+    "No path reaches a broker without a risk decision",
+    "A timeout checks the broker before any new attempt",
+    "Unknown broker positions stop new entries"
+   ]
+  },
+  {
+   "id": "T062",
+   "phase": "6. Orders and brokers",
+   "title": "Shared trading engine",
+   "depends_on": [
+    "T052",
+    "T061",
+    "T033"
+   ],
+   "done_when": [
+    "The same data gives the same orders in backtest and replay",
+    "A restart creates no duplicate order"
+   ]
+  },
+  {
+   "id": "T063",
+   "phase": "6. Orders and brokers",
+   "title": "Emergency levels and watchdog",
+   "depends_on": [
+    "T061",
+    "T056"
+   ],
+   "done_when": [
+    "The kill switch works when the main app and database are down",
+    "Flatten never opens a new position"
+   ]
+  },
+  {
+   "id": "T064",
+   "phase": "6. Orders and brokers",
+   "title": "Alpaca adapter, paper account only",
+   "depends_on": [
+    "T061",
+    "T033"
+   ],
+   "done_when": [
+    "Contract tests pass on recorded messages",
+    "Optional paper-account test passes with your keys",
+    "The live address is refused by default"
+   ]
+  },
+  {
+   "id": "T065",
+   "phase": "6. Orders and brokers",
+   "title": "Interactive Brokers adapter, paper account only",
+   "depends_on": [
+    "T061",
+    "T033"
+   ],
+   "done_when": [
+    "Contract tests pass on recorded messages",
+    "Daily restart and weekly login loss are handled",
+    "The live port is refused by default"
+   ]
+  },
+  {
+   "id": "T066",
+   "phase": "6. Orders and brokers",
+   "title": "Execution methods: limit chase, TWAP, VWAP, tranches",
+   "depends_on": [
+    "T062"
+   ],
+   "done_when": [
+    "Total quantity never exceeds the parent order",
+    "Each method stops at its time or price limit"
+   ]
+  },
+  {
+   "id": "T070",
+   "phase": "7. Research and validation",
+   "title": "Event backtester and research worker",
+   "depends_on": [
+    "T062",
+    "T055"
+   ],
+   "done_when": [
+    "Signals at one bar fill no earlier than the next",
+    "It agrees with the fast version when costs are zero"
+   ]
+  },
+  {
+   "id": "T071",
+   "phase": "7. Research and validation",
+   "title": "Validation, trial count, gates and final-test lock",
+   "depends_on": [
+    "T070"
+   ],
+   "done_when": [
+    "Strategies on random data pass no more often than the set false-pass rate",
+    "A planted real edge passes",
+    "A second final test is refused"
+   ]
+  },
+  {
+   "id": "T072",
+   "phase": "7. Research and validation",
+   "title": "Optimization and parameter analysis",
+   "depends_on": [
+    "T071"
+   ],
+   "done_when": [
+    "Every trial is recorded, including failures",
+    "Search never sees the final test"
+   ]
+  },
+  {
+   "id": "T073",
+   "phase": "7. Research and validation",
+   "title": "Portfolio optimization",
+   "depends_on": [
+    "T071"
+   ],
+   "done_when": [
+    "Weights obey all limits",
+    "Equal weight is always shown as the comparison"
+   ]
+  },
+  {
+   "id": "T080",
+   "phase": "8. Learning models",
+   "title": "Labels and classic machine learning",
+   "depends_on": [
+    "T042",
+    "T071"
+   ],
+   "done_when": [
+    "Training answers end before the test starts",
+    "A dummy model is always the comparison"
+   ]
+  },
+  {
+   "id": "T081",
+   "phase": "8. Learning models",
+   "title": "Neural networks",
+   "depends_on": [
+    "T080"
+   ],
+   "done_when": [
+    "Five seeds are reported",
+    "It must beat classic models to continue"
+   ]
+  },
+  {
+   "id": "T082",
+   "phase": "8. Learning models",
+   "title": "Reinforcement learning",
+   "depends_on": [
+    "T080"
+   ],
+   "done_when": [
+    "Environment profit equals ledger profit on fixed actions",
+    "It is compared with holding, doing nothing and random actions"
+   ]
+  },
+  {
+   "id": "T083",
+   "phase": "8. Learning models",
+   "title": "Model versions, serving and drift alerts",
+   "depends_on": [
+    "T080",
+    "T025"
+   ],
+   "done_when": [
+    "A late or failed model gives no signal",
+    "A model cannot send an order"
+   ]
+  },
+  {
+   "id": "T090",
+   "phase": "9. Web screens",
+   "title": "App shell, login, error screens and generated API client",
+   "depends_on": [
+    "T021",
+    "T002"
+   ],
+   "done_when": [
+    "Lost connection is visible on every page",
+    "No secret is stored in browser storage"
+   ]
+  },
+  {
+   "id": "T091",
+   "phase": "9. Web screens",
+   "title": "Strategy builder, parameters and indicators",
+   "depends_on": [
+    "T090",
+    "T052"
+   ],
+   "done_when": [
+    "A strategy with entry, exit and adjustment is built using only the screen",
+    "Saved and reopened strategies are identical"
+   ]
+  },
+  {
+   "id": "T092",
+   "phase": "9. Web screens",
+   "title": "Scanner and analytics screens",
+   "depends_on": [
+    "T090",
+    "T045"
+   ],
+   "done_when": [
+    "Every chart shows data time and delay",
+    "Missing data is not drawn as zero"
+   ]
+  },
+  {
+   "id": "T093",
+   "phase": "9. Web screens",
+   "title": "Research screens",
+   "depends_on": [
+    "T090",
+    "T072",
+    "T083"
+   ],
+   "done_when": [
+    "Costs, trades and number of trials show beside every result"
+   ]
+  },
+  {
+   "id": "T094",
+   "phase": "9. Web screens",
+   "title": "Dashboard and portfolio screens",
+   "depends_on": [
+    "T090",
+    "T055",
+    "T073"
+   ],
+   "done_when": [
+    "Totals match the ledger"
+   ]
+  },
+  {
+   "id": "T095",
+   "phase": "9. Web screens",
+   "title": "Orders, risk and emergency screens",
+   "depends_on": [
+    "T090",
+    "T063"
+   ],
+   "done_when": [
+    "Paper and live look clearly different",
+    "A double click sends one order",
+    "The emergency button is on every page"
+   ]
+  },
+  {
+   "id": "T096",
+   "phase": "9. Web screens",
+   "title": "Data, brokers, notifications, operations and settings screens",
+   "depends_on": [
+    "T090",
+    "T025",
+    "T032"
+   ],
+   "done_when": [
+    "Saved keys are never shown again"
+   ]
+  },
+  {
+   "id": "T100",
+   "phase": "10. Release checks",
+   "title": "Full web application tests",
+   "depends_on": [
+    "T091",
+    "T092",
+    "T093",
+    "T094",
+    "T095",
+    "T096",
+    "T066"
+   ],
+   "done_when": [
+    "Every journey in the test plan passes",
+    "Accessibility and speed budgets pass"
+   ]
+  },
+  {
+   "id": "T101",
+   "phase": "10. Release checks",
+   "title": "Cloud deployment, HTTPS, backup and restore",
+   "depends_on": [
+    "T100"
+   ],
+   "done_when": [
+    "A restore on a clean server passes reconciliation"
+   ]
+  },
+  {
+   "id": "T102",
+   "phase": "10. Release checks",
+   "title": "Security review",
+   "depends_on": [
+    "T101"
+   ],
+   "done_when": [
+    "No open high or critical finding",
+    "Dependency and secret scans pass"
+   ]
+  },
+  {
+   "id": "T103",
+   "phase": "10. Release checks",
+   "title": "Failure drills and runbooks",
+   "depends_on": [
+    "T101",
+    "T065",
+    "T064"
+   ],
+   "done_when": [
+    "Each drill in the test plan has been run and recorded"
+   ]
+  },
+  {
+   "id": "T104",
+   "phase": "10. Release checks",
+   "title": "60 trading days of paper trading",
+   "depends_on": [
+    "T103",
+    "T102"
+   ],
+   "done_when": [
+    "Zero unexplained differences with the broker",
+    "Real slippage is within 1.5 times the assumed level"
+   ]
+  },
+  {
+   "id": "T105",
+   "phase": "10. Release checks",
+   "title": "Your live trading decision",
+   "depends_on": [
+    "T104"
+   ],
+   "done_when": [
+    "You approve in writing, with your own account limits",
+    "The builder does not perform this task"
+   ]
+  },
+  {
+   "id": "T110",
+   "phase": "11. Later",
+   "title": "n8n webhooks",
+   "depends_on": [
+    "T105"
+   ],
+   "done_when": [
+    "Signatures are checked",
+    "No route can create an order"
+   ]
+  },
+  {
+   "id": "T111",
+   "phase": "11. Later",
+   "title": "India market pack",
+   "depends_on": [
+    "T105"
+   ],
+   "done_when": [
+    "NSE calendar, lots, charges and ban list pass their tests"
+   ]
+  }
+ ]
+}
