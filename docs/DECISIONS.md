@@ -49,6 +49,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-041 | 2026-12-26 | T032 | Trading days are calculated by rule for 2000 to 2029 and compared with the exchange's tables for [2025 to 2027](https://s2.q4cdn.com/154085107/files/doc_news/NYSE-Group-Announces-2025-2026-and-2027-Holiday-and-Early-Closings-Calendar-2024.pdf), [2026 to 2028](https://s2.q4cdn.com/154085107/files/doc_news/NYSE-Group-Announces-2026-2027-and-2028-Holiday-and-Early-Closings-Calendar-2025.pdf) and [2029](https://www.nyse.com/trade/hours-calendars). Years before 2025 are compared with the open-source package `exchange_calendars`. Other years are refused. | A wrong trading day damages every bar and signal. |
 | D-042 | 2026-12-26 | T032 | A change to an event adds a new version. The old one stays, with the time it was known. | A backtest must see what was known then, also when a date moved later. |
 | D-043 | 2026-12-26 | T032 | A closure that is announced later, such as a day of mourning, is entered as a market-wide halt. | It blocks trading at once, without new code. |
+| D-044 | 2026-12-26 | T030 | Trading days, sessions and bar times are shared types in `core/domain.py`. | History, live prices and replay must cut bars in exactly the same way. |
+| D-045 | 2026-12-26 | T030 | Every saved file is named after its fingerprint and checked at each read. New data adds a version; old versions stay readable. | A changed file is noticed, and an old result can be repeated. |
+| D-046 | 2026-12-26 | T030 | Data checks *(my choice)*: a move above 30% that stays, a move above 20% that comes straight back, or 20 equal bars need a written reason. Errors are never accepted. Options skip these three. | Real splits exist, so a person decides. Option prices really do jump. |
+| D-047 | 2026-12-26 | T030 | Missing bars are counted and shown with every answer. They are never filled. | A share that did not trade also has no bar, so a gap alone is not an error. |
+| D-048 | 2026-12-26 | T030 | Only regular trading hours are stored. | The two brokers treat the hours before and after differently. |
 
 ## Library licences
 
@@ -96,3 +101,4 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-012 | UNVERIFIED: Safari accepts the secure login cookie on `http://127.0.0.1`. | T090 |
 | U-013 | Open: the exchange's public list of halts can be read by our code, but nothing downloads it yet. The owner must accept the exchange's terms of use first. Until then a halt is entered by hand or comes from the broker (T064). | T064 |
 | U-014 | UNVERIFIED: trading hours and holidays of futures. The exchange's website refuses automatic reading. Until they are checked, futures prices are refused. | T065 |
+| U-015 | Open: the daily backup holds the database, not the price files. Downloads can be repeated, but your own files should be kept elsewhere too. | T101 |

@@ -17,6 +17,8 @@ from quantdesk.core.database import Database
 from quantdesk.core.domain import TradingCalendar
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
+from quantdesk.history.service import HistoryService
+from quantdesk.history.store import HistoryStore
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
@@ -46,6 +48,7 @@ class Container:
     instruments: InstrumentService
     calendar: TradingCalendar
     market_events: MarketEventService
+    history: HistoryService
     parameters: ParameterService
     notifications: NotificationService
     operations: OperationsService
@@ -95,7 +98,8 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         database, clock, user_settings, build_channels(settings.notifications), _owners(access)
     )
     bus = RedisBus(redis)
-    instruments = InstrumentService(database)
+    instruments, calendar = InstrumentService(database), UsCalendar()
+    store = HistoryStore(settings.history.directory)
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -109,8 +113,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
         instruments=instruments,
-        calendar=UsCalendar(),
+        calendar=calendar,
         market_events=MarketEventService(database, clock, instruments),
+        history=HistoryService(database, clock, instruments, calendar, store),
         parameters=ParameterService(database, clock),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),

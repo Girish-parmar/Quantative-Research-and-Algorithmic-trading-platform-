@@ -1,0 +1,106 @@
+"""Past prices before and after the checks."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from uuid import UUID
+
+from quantdesk.core.domain import Bar, Timeframe
+
+
+@dataclass(frozen=True, slots=True)
+class RawBar:
+    """As it came from outside. It may be wrong in every way, so it is not a `Bar` yet."""
+
+    start: datetime
+    end: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+    def checked(self, instrument_id: UUID) -> Bar:
+        """A bar is known when it ends."""
+        prices = (self.open, self.high, self.low, self.close)
+        return Bar(instrument_id, self.start, self.end, self.end, *prices, self.volume)
+
+
+class Adjustment(StrEnum):
+    """What the source already changed in its prices. Different kinds are never mixed."""
+
+    RAW = "raw"
+    SPLIT = "split"
+    ALL = "all"
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    instrument_id: UUID
+    timeframe: Timeframe
+    source: str
+    adjustment: Adjustment
+
+
+@dataclass(frozen=True, slots=True)
+class Incoming:
+    """One download or file, with the original bytes it was read from."""
+
+    series: Series
+    start: datetime
+    end: datetime
+    bars: tuple[RawBar, ...]
+    originals: tuple[tuple[bytes, str], ...]
+
+
+class Severity(StrEnum):
+    ERROR = "error"
+    """Never accepted."""
+    SUSPICIOUS = "suspicious"
+    """Accepted only with a written reason, because it can be real."""
+    NOTICE = "notice"
+    """Accepted and reported."""
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    check: str
+    severity: Severity
+    count: int
+    first_at: datetime
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class StoredFile:
+    path: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True, slots=True)
+class Batch:
+    """A version of the data. Reading "as of batch N" uses every accepted batch up to N."""
+
+    id: UUID
+    series: Series
+    start: datetime
+    end: datetime
+    accepted: bool
+    accept_reason: str
+    findings: tuple[Finding, ...]
+    bar_count: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BarSet:
+    series: Series
+    as_of: datetime
+    bars: tuple[Bar, ...]
+    version: UUID
+    data_hash: str
+    """The same bars always give the same hash. A result is stored together with it."""
+    missing: int
+    """Bars that the calendar expects and the source did not have."""

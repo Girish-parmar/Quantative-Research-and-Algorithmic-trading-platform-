@@ -44,3 +44,6 @@ email_from = ""
 backup_directory = "data/backups"
 backups_kept = 14               # my choice
 min_free_disk = 0.10            # my choice
+
+[history]
+directory = "data/history"    # originals and checked bars; every file is protected by its fingerprint

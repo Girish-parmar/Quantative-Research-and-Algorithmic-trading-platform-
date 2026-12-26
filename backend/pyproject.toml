@@ -53,6 +53,10 @@ files = ["src", "tests", "migrations"]
 mypy_path = "src:tests/integration:tests/fixtures"
 explicit_package_bases = true
 
+[[tool.mypy.overrides]]
+module = ["pyarrow.*"]
+ignore_missing_imports = true   # it has no type information
+
 [dependency-groups]
 dev = [
     "anyio==4.16.0",

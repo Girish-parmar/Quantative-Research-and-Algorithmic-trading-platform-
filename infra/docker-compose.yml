@@ -10,6 +10,7 @@ x-backend-environment: &backend-environment
   QUANTDESK__DATABASE__PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
   QUANTDESK__SECURITY__MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in .env}
   QUANTDESK__REDIS__HOST: redis
+  QUANTDESK__HISTORY__DIRECTORY: /history
   QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see the ports of api
   # Optional alerts. Add these names to .env to use them; the addresses are chosen in the settings.
   QUANTDESK__NOTIFICATIONS__TELEGRAM_TOKEN: ${TELEGRAM_TOKEN:-}
@@ -57,7 +58,7 @@ services:
       <<: *backend-environment
       QUANTDESK__DATABASE__ADMIN_USER: ${POSTGRES_USER:-quantdesk}
       QUANTDESK__DATABASE__ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-    volumes: &backend-volumes ["../config:/config:ro"]
+    volumes: ["../config:/config:ro"]
     depends_on:
       postgres: {condition: service_healthy}
 
@@ -65,7 +66,7 @@ services:
     build: *backend-build
     command: ["python", "-m", "quantdesk.apps.api"]
     environment: *backend-environment
-    volumes: *backend-volumes
+    volumes: ["../config:/config:ro", "history:/history"]
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -86,7 +87,7 @@ services:
     environment:
       <<: *owner-environment
       QUANTDESK__OPERATIONS__BACKUP_DIRECTORY: /backups
-    volumes: ["../config:/config:ro", "backups:/backups"]
+    volumes: ["../config:/config:ro", "backups:/backups", "history:/history"]
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
@@ -108,3 +109,4 @@ volumes:
   postgres-data:
   redis-data:
   backups:
+  history:

@@ -110,6 +110,10 @@ class OperationsSettings(_Section):
     min_free_disk: float = Field(gt=0, lt=1)
 
 
+class HistorySettings(_Section):
+    directory: Path
+
+
 class LoggingSettings(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
@@ -123,6 +127,7 @@ class Settings(_Section):
     security: SecuritySettings
     notifications: NotificationSettings
     operations: OperationsSettings
+    history: HistorySettings
 
 
 def _read_file(path: Path) -> dict[str, Any]:

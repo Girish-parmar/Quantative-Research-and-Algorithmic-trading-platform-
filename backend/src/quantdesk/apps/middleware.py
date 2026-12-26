@@ -46,6 +46,7 @@ _STATUS = {
     ErrorCode.INPUT_NOT_FOUND: 404,
     ErrorCode.INPUT_TOO_LARGE: 413,
     ErrorCode.PARAM_OUT_OF_RANGE: 422,
+    ErrorCode.DATA_BAD_PRICE: 422,
     ErrorCode.ACCESS_DENIED: 403,
     ErrorCode.ACCESS_CONFIRM_NEEDED: 403,
     ErrorCode.ACCESS_TOO_MANY_REQUESTS: 429,

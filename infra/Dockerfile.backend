@@ -12,7 +12,7 @@ FROM python:3.13.18-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e66
 RUN apt-get update && apt-get install --yes --no-install-recommends postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --no-create-home --uid 10001 quantdesk \
-    && install --directory --owner=quantdesk --mode=700 /backups
+    && install --directory --owner=quantdesk --mode=700 /backups /history
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app

@@ -151,6 +151,7 @@ def settings(database_settings: DatabaseSettings, redis_settings: RedisSettings,
             },
             "notifications": {"email_host": "", "email_port": 587, "email_user": "", "email_from": ""},
             "operations": {"backup_directory": tmp_path, "backups_kept": 2, "min_free_disk": 0.01},
+            "history": {"directory": tmp_path / "history"},
         }
     )
 
