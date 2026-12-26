@@ -1,5 +1,6 @@
 """Tries every route as nobody, viewer, trader and owner. A new route fails here until it is listed."""
 
+import re
 from collections.abc import AsyncIterator
 from uuid import uuid4
 
@@ -35,6 +36,13 @@ EXPECTED = {
     "PUT /api/v1/users/{user_id}/role": P.MANAGE_USERS,
     "POST /api/v1/users/{user_id}/disable": P.MANAGE_USERS,
     "POST /api/v1/users/{user_id}/reset-login": P.MANAGE_USERS,
+    "GET /api/v1/instruments": P.VIEW,
+    "GET /api/v1/instruments/{instrument_id}": P.VIEW,
+    "GET /api/v1/instruments/{instrument_id}/chain": P.VIEW,
+    "POST /api/v1/parameters/sets": P.RESEARCH,
+    "GET /api/v1/parameters/sets": P.VIEW,
+    "GET /api/v1/parameters/sets/{set_id}": P.VIEW,
+    "POST /api/v1/parameters/formula/check": P.RESEARCH,
 }
 
 
@@ -74,7 +82,7 @@ async def test_each_route_refuses_everyone_without_its_permission(
     clients: dict[Role | None, AsyncClient], name: str
 ) -> None:
     method, path = name.split(" ")
-    path = path.replace("{key}", "display.currency").replace("{user_id}", str(uuid4()))
+    path = re.sub(r"\{\w+_id\}", str(uuid4()), path.replace("{key}", "display.currency"))
     permission = EXPECTED[name]
     for role, client in clients.items():
         reply = await client.request(method, path, json={})

@@ -14,6 +14,8 @@ from quantdesk.core.config import RedisSettings, Settings
 from quantdesk.core.database import Database
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
+from quantdesk.instruments.service import InstrumentService
+from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
 from quantdesk.users.service import UserService
 
@@ -32,6 +34,8 @@ class Container:
     secrets: SecretStore
     audit: AuditTrail
     users: UserService
+    instruments: InstrumentService
+    parameters: ParameterService
 
     async def close(self) -> None:
         await self.redis.aclose()
@@ -74,4 +78,6 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         secrets=SecretStore(database, clock, box),
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
+        instruments=InstrumentService(database),
+        parameters=ParameterService(database, clock),
     )
