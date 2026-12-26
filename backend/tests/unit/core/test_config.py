@@ -1,0 +1,82 @@
+from pathlib import Path
+
+import pytest
+
+from quantdesk.core.config import ConfigError, load_settings
+from quantdesk.core.domain import Mode
+
+DEFAULT = Path(__file__).resolve().parents[4] / "config/default.toml"
+SECRET = "planted-secret-value"  # noqa: S105
+ENV = {"QUANTDESK__DATABASE__PASSWORD": SECRET}
+
+
+def changed(tmp_path: Path, old: str, new: str) -> Path:
+    text = DEFAULT.read_text(encoding="utf-8")
+    assert old in text
+    path = tmp_path / "config.toml"
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    return path
+
+
+def test_defaults_are_safe() -> None:
+    settings = load_settings(DEFAULT, ENV)
+    assert settings.trading.mode is Mode.PAPER
+    assert settings.trading.live_enabled is False
+    assert settings.api.host == "127.0.0.1"
+
+
+@pytest.mark.parametrize("new", ["[trading]\nsurprise = 1", "[surprise]\nx = 1\n[trading]"])
+def test_an_unknown_setting_in_the_file_stops_startup(tmp_path: Path, new: str) -> None:
+    with pytest.raises(ConfigError, match="surprise"):
+        load_settings(changed(tmp_path, "[trading]", new), ENV)
+
+
+@pytest.mark.parametrize(
+    "name", ["QUANTDESK__API__PROT", "QUANTDESK__NOPE__X", "QUANTDESK_API_PORT", "QUANTDESK__API"]
+)
+def test_an_unknown_environment_setting_stops_startup(name: str) -> None:
+    with pytest.raises(ConfigError):
+        load_settings(DEFAULT, ENV | {name: "1"})
+
+
+def test_environment_replaces_the_file() -> None:
+    assert load_settings(DEFAULT, ENV | {"QUANTDESK__API__PORT": "9000"}).api.port == 9000
+
+
+@pytest.mark.parametrize(
+    "change", [("live_enabled = false", "live_enabled = true"), ('mode = "paper"', 'mode = "live"')]
+)
+def test_live_trading_cannot_be_turned_on(tmp_path: Path, change: tuple[str, str]) -> None:
+    with pytest.raises(ConfigError):
+        load_settings(changed(tmp_path, *change), ENV)
+
+
+def test_live_trading_cannot_be_turned_on_from_the_environment() -> None:
+    for extra in ({"QUANTDESK__TRADING__LIVE_ENABLED": "true"}, {"QUANTDESK__TRADING__MODE": "live"}):
+        with pytest.raises(ConfigError):
+            load_settings(DEFAULT, ENV | extra)
+
+
+def test_missing_file_bad_file_and_missing_password(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="not found"):
+        load_settings(tmp_path / "none.toml", ENV)
+    with pytest.raises(ConfigError, match="not valid TOML"):
+        load_settings(changed(tmp_path, "[trading]", "[trading"), ENV)
+    with pytest.raises(ConfigError, match="password"):
+        load_settings(DEFAULT, {})
+
+
+def test_a_password_in_the_file_is_refused(tmp_path: Path) -> None:
+    path = changed(tmp_path, "[database]", f'[database]\npassword = "{SECRET}"')
+    with pytest.raises(ConfigError, match="environment") as caught:
+        load_settings(path, ENV)
+    assert SECRET not in str(caught.value)
+
+
+def test_the_password_is_never_shown() -> None:
+    settings = load_settings(DEFAULT, ENV)
+    assert SECRET not in repr(settings) + str(settings) + settings.model_dump_json()
+    with pytest.raises(ConfigError) as caught:
+        load_settings(DEFAULT, ENV | {"QUANTDESK__API__PORT": SECRET})
+    assert SECRET not in str(caught.value)
+    assert caught.value.__cause__ is None

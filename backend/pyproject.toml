@@ -28,6 +28,7 @@ packages = ["src/quantdesk"]
 testpaths = ["tests"]
 addopts = "--strict-markers --strict-config"
 filterwarnings = ["error"]
+anyio_mode = "auto"
 
 [tool.ruff]
 line-length = 110
@@ -46,6 +47,7 @@ files = ["src", "tests"]
 
 [dependency-groups]
 dev = [
+    "anyio==4.16.0",
     "hypothesis==6.179.0",
     "mypy==2.5.0",
     "pytest==9.2.0",

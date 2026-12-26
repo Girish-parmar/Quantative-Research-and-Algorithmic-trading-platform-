@@ -17,3 +17,9 @@ def load_fixture() -> Any:
         return json.loads((FIXTURES / name).read_text(encoding="utf-8"), parse_float=str)
 
     return load
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Async tests run on asyncio, the same as the application."""
+    return "asyncio"
