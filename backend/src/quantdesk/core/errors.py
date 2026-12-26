@@ -108,7 +108,10 @@ class DataError(AppError):
 
 
 class RiskError(AppError):
-    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.RISK_REFUSED, ErrorCode.RISK_RULE_FAILED)
+    codes: ClassVar[tuple[ErrorCode, ...]] = (
+        ErrorCode.RISK_REFUSED,
+        ErrorCode.RISK_RULE_FAILED,
+    )
 
 
 class BrokerError(AppError):
@@ -121,7 +124,10 @@ class BrokerError(AppError):
 
 
 class OrderError(AppError):
-    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.ORDER_UNKNOWN, ErrorCode.ORDER_DUPLICATE)
+    codes: ClassVar[tuple[ErrorCode, ...]] = (
+        ErrorCode.ORDER_UNKNOWN,
+        ErrorCode.ORDER_DUPLICATE,
+    )
 
 
 class LedgerError(AppError):
@@ -129,11 +135,17 @@ class LedgerError(AppError):
 
 
 class ResearchError(AppError):
-    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.LOOK_AHEAD, ErrorCode.HOLDOUT_USED)
+    codes: ClassVar[tuple[ErrorCode, ...]] = (
+        ErrorCode.LOOK_AHEAD,
+        ErrorCode.HOLDOUT_USED,
+    )
 
 
 class ModelError(AppError):
-    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.MODEL_LATE, ErrorCode.MODEL_DRIFT)
+    codes: ClassVar[tuple[ErrorCode, ...]] = (
+        ErrorCode.MODEL_LATE,
+        ErrorCode.MODEL_DRIFT,
+    )
 
 
 class SystemProblem(AppError):

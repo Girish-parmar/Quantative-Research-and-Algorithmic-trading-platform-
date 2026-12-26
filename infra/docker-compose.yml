@@ -31,34 +31,40 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Placeholder until task T013 builds the API. It runs no application code yet: it stays open,
-  # and its health check proves that the image can use both stores.
-  backend:
-    build:
+  # Brings the database to the newest version, then stops.
+  migrate:
+    build: &backend-build
       context: ../backend
       dockerfile: ../infra/Dockerfile.backend
-    init: true
-    command: ["sleep", "infinity"]
-    environment:
-      PGHOST: postgres
-      PGUSER: ${POSTGRES_USER:-quantdesk}
-      PGDATABASE: ${POSTGRES_DB:-quantdesk}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    command: ["alembic", "upgrade", "head"]
+    environment: &backend-environment
+      QUANTDESK_CONFIG_FILE: /config/default.toml
+      QUANTDESK__DATABASE__HOST: postgres
+      QUANTDESK__DATABASE__NAME: ${POSTGRES_DB:-quantdesk}
+      QUANTDESK__DATABASE__USER: ${POSTGRES_USER:-quantdesk}
+      QUANTDESK__DATABASE__PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      QUANTDESK__REDIS__HOST: redis
+      QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see ports below
+    volumes: &backend-volumes ["../config:/config:ro"]
     depends_on:
       postgres: {condition: service_healthy}
+
+  api:
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.api"]
+    environment: *backend-environment
+    volumes: *backend-volumes
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
     healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - |
-          import psycopg, redis, quantdesk
-          psycopg.connect(connect_timeout=2).execute("select 1")
-          redis.Redis("redis", socket_timeout=2, socket_connect_timeout=2).ping()
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
       interval: 10s
-      timeout: 8s
+      timeout: 5s
       retries: 5
+      start_period: 20s
+      start_interval: 1s
     restart: unless-stopped
 
   frontend:

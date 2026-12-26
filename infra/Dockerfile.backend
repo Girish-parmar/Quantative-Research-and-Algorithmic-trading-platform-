@@ -12,5 +12,7 @@ RUN useradd --system --no-create-home --uid 10001 quantdesk
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
+COPY alembic.ini ./
+COPY migrations ./migrations
 USER quantdesk
 CMD ["python"]
