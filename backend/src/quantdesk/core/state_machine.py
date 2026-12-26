@@ -2,10 +2,15 @@
 
 from collections.abc import Mapping, Set
 from enum import StrEnum
+from typing import ClassVar
+
+from quantdesk.core.errors import ErrorCode, InputError
 
 
-class ForbiddenTransitionError(Exception):
+class ForbiddenTransitionError(InputError):
     """The state change is not in the table."""
+
+    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.INPUT_WRONG_STATE,)
 
 
 class StateMachine[S: StrEnum]:

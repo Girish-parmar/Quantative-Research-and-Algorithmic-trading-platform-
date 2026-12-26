@@ -3,19 +3,22 @@
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
 from quantdesk.core.domain import Mode
+from quantdesk.core.errors import ErrorCode, SystemProblem
 
 ENV_PREFIX = "QUANTDESK"
 CONFIG_FILE_VARIABLE = "QUANTDESK_CONFIG_FILE"
 DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
 
 
-class ConfigError(Exception):
+class ConfigError(SystemProblem):
     """The settings are wrong. The message names the setting but never shows its value."""
+
+    codes: ClassVar[tuple[ErrorCode, ...]] = (ErrorCode.SYSTEM_CONFIG,)
 
 
 class _Section(BaseModel):

@@ -4,14 +4,16 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 
+from quantdesk.core.errors import InputError
+
 CENT = Decimal("0.01")
 
 
-class InvalidAmountError(ValueError):
+class InvalidAmountError(InputError, ValueError):
     """The value is not an exact, finite number."""
 
 
-class CurrencyMismatchError(ValueError):
+class CurrencyMismatchError(InputError, ValueError):
     """Two currencies were mixed without a conversion."""
 
 

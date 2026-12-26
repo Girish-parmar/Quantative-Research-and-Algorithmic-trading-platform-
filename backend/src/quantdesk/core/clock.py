@@ -3,8 +3,10 @@
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from quantdesk.core.errors import InputError
 
-class ClockError(ValueError):
+
+class ClockError(InputError, ValueError):
     """A time has no zone, or a clock was moved backwards."""
 
 

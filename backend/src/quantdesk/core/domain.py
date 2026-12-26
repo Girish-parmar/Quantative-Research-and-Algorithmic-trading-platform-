@@ -6,8 +6,10 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
+from quantdesk.core.errors import InputError
 
-class InvalidRecordError(ValueError):
+
+class InvalidRecordError(InputError, ValueError):
     """A record has a missing, impossible or inexact value."""
 
 

@@ -8,10 +8,11 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from quantdesk.core.clock import Clock
+from quantdesk.core.errors import InputError
 from quantdesk.core.ids import new_id
 
 
-class UnknownEventError(LookupError):
+class UnknownEventError(InputError, LookupError):
     """No event type has this name."""
 
 
