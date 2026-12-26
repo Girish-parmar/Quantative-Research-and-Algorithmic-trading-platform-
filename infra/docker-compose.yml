@@ -1,0 +1,78 @@
+# Your computer only. First copy .env.example to .env and set POSTGRES_PASSWORD. Then, from the project folder:
+#   docker compose --env-file .env -f infra/docker-compose.yml up --build --detach --wait
+# Every port is open to this computer only, never to the network.
+name: quantdesk
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-quantdesk}
+      POSTGRES_DB: ${POSTGRES_DB:-quantdesk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Placeholder until task T013 builds the API. It runs no application code yet: it stays open,
+  # and its health check proves that the image can use both stores.
+  backend:
+    build:
+      context: ../backend
+      dockerfile: ../infra/Dockerfile.backend
+    init: true
+    command: ["sleep", "infinity"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-quantdesk}
+      PGDATABASE: ${POSTGRES_DB:-quantdesk}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import psycopg, redis, quantdesk
+          psycopg.connect(connect_timeout=2).execute("select 1")
+          redis.Redis("redis", socket_timeout=2, socket_connect_timeout=2).ping()
+      interval: 10s
+      timeout: 8s
+      retries: 5
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../infra/Dockerfile.frontend
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  redis-data:
