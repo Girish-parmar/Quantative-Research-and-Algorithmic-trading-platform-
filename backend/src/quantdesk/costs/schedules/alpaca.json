@@ -1,0 +1,118 @@
+{
+  "broker": "alpaca",
+  "rounding": "each_fee_up",
+  "fees": [
+    {
+      "id": "commission",
+      "name": "Commission",
+      "kinds": ["share", "etf", "option"],
+      "basis": "unit",
+      "not_for": ["DJX", "SPX", "SPXO", "SPXW", "XSP", "VIX", "VIXW"],
+      "periods": [
+        {"start": "2026-12-26", "rate": "0"}
+      ],
+      "source": "https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "sec_fee",
+      "name": "SEC transaction fee",
+      "kinds": ["share", "etf", "option"],
+      "basis": "value",
+      "side": "sell",
+      "also": ["https://www.finra.org/sites/default/files/2025-04/Information-Notice-20250424.pdf"],
+      "periods": [
+        {"start": "2025-04-24", "rate": "0.0000278"},
+        {"start": "2025-05-14", "rate": "0"},
+        {"start": "2026-04-04", "rate": "0.0000206"}
+      ],
+      "source": "https://www.finra.org/rules-guidance/notices/information-notice-20260317",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "taf",
+      "name": "FINRA trading activity fee",
+      "kinds": ["share", "etf"],
+      "basis": "unit",
+      "side": "sell",
+      "also": [
+        "https://public-inspection.federalregister.gov/2024-27764.pdf",
+        "https://public-inspection.federalregister.gov/2026-19393.pdf"
+      ],
+      "periods": [
+        {"start": "2025-01-01", "rate": "0.000166", "maximum": "8.30"},
+        {"start": "2026-01-01", "rate": "0.000195", "maximum": "9.79"},
+        {"start": "2026-10-01", "rate": "0"},
+        {"start": "2027-01-01", "rate": "0.000195", "maximum": "9.79"}
+      ],
+      "source": "https://www.finra.org/rules-guidance/rule-filings/sr-finra-2026-021",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "taf",
+      "name": "FINRA trading activity fee",
+      "kinds": ["option"],
+      "basis": "unit",
+      "side": "sell",
+      "also": [
+        "https://public-inspection.federalregister.gov/2024-27764.pdf",
+        "https://public-inspection.federalregister.gov/2026-19393.pdf"
+      ],
+      "periods": [
+        {"start": "2025-01-01", "rate": "0.00279"},
+        {"start": "2026-01-01", "rate": "0.00329"},
+        {"start": "2026-10-01", "rate": "0"},
+        {"start": "2027-01-01", "rate": "0.00329"}
+      ],
+      "source": "https://www.finra.org/rules-guidance/rule-filings/sr-finra-2026-021",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "cat",
+      "name": "Consolidated audit trail fee",
+      "kinds": ["share", "etf", "option"],
+      "basis": "share_equivalent",
+      "periods": [
+        {"start": "2026-12-26", "rate": "0.000003"}
+      ],
+      "source": "https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "orf",
+      "name": "Options regulatory fee",
+      "kinds": ["option"],
+      "basis": "unit",
+      "periods": [
+        {"start": "2026-12-26", "rate": "0.015"}
+      ],
+      "source": "https://files.alpaca.markets/disclosures/library/BrokFeeSched.pdf",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "occ",
+      "name": "Options clearing fee",
+      "kinds": ["option"],
+      "basis": "unit",
+      "periods": [
+        {"start": "2026-12-26", "rate": "0.025", "maximum": "68.75"}
+      ],
+      "source": "https://docs.alpaca.markets/us/docs/regulatory-fees",
+      "checked": "2026-12-26"
+    }
+  ],
+  "margin": {
+    "days_in_year": 360,
+    "tiers": [
+      {"above": "0", "rate": "0.0675"}
+    ],
+    "source": "https://docs.alpaca.markets/us/docs/margin-and-short-selling",
+    "checked": "2026-12-26"
+  },
+  "borrow": {
+    "days_in_year": 360,
+    "round_lot": 100,
+    "source": "https://docs.alpaca.markets/us/docs/margin-and-short-selling",
+    "checked": "2026-12-26"
+  }
+}

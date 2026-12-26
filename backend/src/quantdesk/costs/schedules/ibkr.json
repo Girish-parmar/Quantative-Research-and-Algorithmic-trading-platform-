@@ -1,0 +1,160 @@
+{
+  "broker": "ibkr",
+  "rounding": "total",
+  "fees": [
+    {
+      "id": "commission",
+      "name": "Commission, fixed plan",
+      "kinds": ["share", "etf"],
+      "basis": "unit",
+      "periods": [
+        {
+          "start": "2026-12-26",
+          "rate": "0.005",
+          "minimum": "1.00",
+          "maximum_share": "0.01",
+          "floor": "0.01"
+        }
+      ],
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-stocks.php",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "commission",
+      "name": "Commission",
+      "kinds": ["option"],
+      "basis": "unit",
+      "periods": [
+        {
+          "start": "2026-12-26",
+          "rate": "0.65",
+          "minimum": "1.00",
+          "below": [
+            {"price": "0.05", "rate": "0.25"},
+            {"price": "0.10", "rate": "0.50"}
+          ]
+        }
+      ],
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-options.php",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "commission",
+      "name": "Commission",
+      "kinds": ["future"],
+      "basis": "unit",
+      "periods": [
+        {"start": "2026-12-26", "rate": "0.85"}
+      ],
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-futures.php",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "sec_fee",
+      "name": "SEC transaction fee",
+      "kinds": ["share", "etf", "option"],
+      "basis": "value",
+      "side": "sell",
+      "also": ["https://www.finra.org/sites/default/files/2025-04/Information-Notice-20250424.pdf"],
+      "periods": [
+        {"start": "2025-04-24", "rate": "0.0000278"},
+        {"start": "2025-05-14", "rate": "0"},
+        {"start": "2026-04-04", "rate": "0.0000206"}
+      ],
+      "source": "https://www.finra.org/rules-guidance/notices/information-notice-20260317",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "taf",
+      "name": "FINRA trading activity fee",
+      "kinds": ["share", "etf"],
+      "basis": "unit",
+      "side": "sell",
+      "also": [
+        "https://public-inspection.federalregister.gov/2024-27764.pdf",
+        "https://public-inspection.federalregister.gov/2026-19393.pdf"
+      ],
+      "periods": [
+        {"start": "2025-01-01", "rate": "0.000166", "maximum": "8.30"},
+        {"start": "2026-01-01", "rate": "0.000195", "maximum": "9.79"},
+        {"start": "2026-10-01", "rate": "0"},
+        {"start": "2027-01-01", "rate": "0.000195", "maximum": "9.79"}
+      ],
+      "source": "https://www.finra.org/rules-guidance/rule-filings/sr-finra-2026-021",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "taf",
+      "name": "FINRA trading activity fee",
+      "kinds": ["option"],
+      "basis": "unit",
+      "side": "sell",
+      "also": [
+        "https://public-inspection.federalregister.gov/2024-27764.pdf",
+        "https://public-inspection.federalregister.gov/2026-19393.pdf"
+      ],
+      "periods": [
+        {"start": "2025-01-01", "rate": "0.00279"},
+        {"start": "2026-01-01", "rate": "0.00329"},
+        {"start": "2026-10-01", "rate": "0"},
+        {"start": "2027-01-01", "rate": "0.00329"}
+      ],
+      "source": "https://www.finra.org/rules-guidance/rule-filings/sr-finra-2026-021",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "cat",
+      "name": "Consolidated audit trail fee",
+      "kinds": ["share", "etf", "option"],
+      "basis": "share_equivalent",
+      "periods": [
+        {"start": "2026-12-26", "rate": "0.000003"}
+      ],
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-stocks.php",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "orf",
+      "name": "Options regulatory fee",
+      "kinds": ["option"],
+      "unverified": "UNVERIFIED: the list per exchange could not be read",
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-options.php",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "exchange_fee",
+      "name": "Exchange fee",
+      "kinds": ["option"],
+      "unverified": "UNVERIFIED: it depends on the exchange that fills the order",
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-options.php",
+      "checked": "2026-12-26"
+    },
+    {
+      "id": "exchange_fee",
+      "name": "Exchange and regulatory fee",
+      "kinds": ["future"],
+      "unverified": "UNVERIFIED: it depends on the contract",
+      "source": "https://www.interactivebrokers.com/en/pricing/commissions-futures.php",
+      "checked": "2026-12-26"
+    }
+  ],
+  "margin": {
+    "days_in_year": 360,
+    "tiers": [
+      {"above": "0", "rate": "0.0564"},
+      {"above": "100000", "rate": "0.0514"},
+      {"above": "1000000", "rate": "0.0489"},
+      {"above": "50000000", "rate": "0.0464"}
+    ],
+    "source": "https://www.interactivebrokers.com/en/trading/margin-rates.php",
+    "checked": "2026-12-26",
+    "unverified": "UNVERIFIED: the page does not name the number of days in a year"
+  },
+  "borrow": {
+    "days_in_year": 360,
+    "round_lot": 1,
+    "source": "https://www.interactivebrokers.com/en/pricing/short-sale-cost.php",
+    "checked": "2026-12-26",
+    "unverified": "UNVERIFIED: the page does not explain the value that the fee is counted on"
+  }
+}

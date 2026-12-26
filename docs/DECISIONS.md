@@ -64,6 +64,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-056 | 2026-12-26 | T033 | A newer trade does not make an older bid and ask fresh. The age is counted from the time at the exchange. | An order uses the bid and ask. |
 | D-057 | 2026-12-26 | T033 | The market data process has no price source until T064 and T065. All live prices are then "missing". | Made-up prices must never look like real ones. |
 | D-058 | 2026-12-26 | T033 | `[order]` in `config/risk_limits.toml` is read at every start. A setting or variable cannot replace it. | Only the owner changes the limits. |
+| D-059 | 2026-12-26 | T034 | Each order's costs name the fees that are missing and the fees that are guessed. A missing fee is never counted as zero in silence. | Interactive Brokers' exchange fees and options regulatory fee depend on the exchange and could not be read. |
+| D-060 | 2026-12-26 | T034 | For a day before the first known rate, the first known rate is used and marked "guessed". A rate that was last checked more than 92 days ago is also marked *(my choice)*. | Old tests need a cost, and brokers change prices without notice. |
+| D-061 | 2026-12-26 | T034 | Interactive Brokers shares use the fixed plan, and options the lowest volume (up to 10,000 contracts a month). | It is the simplest plan, and it is not too cheap for a small account. |
+| D-062 | 2026-12-26 | T034 | Index options (SPX, VIX and others) are refused for Alpaca. | They have their own price list, and indexes are not in our instrument list. |
+| D-063 | 2026-12-26 | T034 | Alpaca rounds each kind of fee up once a day per account. So a day's total is worked out from all its orders together, not order by order. | [Alpaca's rule](https://docs.alpaca.markets/us/docs/regulatory-fees). |
 
 ## Library licences
 
@@ -114,3 +119,7 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-015 | Open: the daily backup holds the database, not the price files. Downloads can be repeated, but your own files should be kept elsewhere too. | T101 |
 | U-016 | UNVERIFIED: the broker replies in the tests are written in the documented format, not recorded from a real account, because that needs the owner's keys. | T064, T065 |
 | U-017 | UNVERIFIED: whether Interactive Brokers counts share volume in single shares or in hundreds. Do not use its volume before this is checked. | T065 |
+| U-018 | UNVERIFIED: Interactive Brokers' exchange fees for options and futures, and its options regulatory fee per exchange. Real costs are higher than shown. | T065, first paper fills |
+| U-019 | UNVERIFIED: the days in a year for Interactive Brokers' margin interest (360 used), and the value on which it counts the fee for borrowed shares (market value used). | T065 |
+| U-020 | UNVERIFIED: commissions and audit trail (CAT) rates before 2026-12-26, SEC rates before 2025-04-24 and TAF rates before 2025. | T070 |
+| U-021 | UNVERIFIED: how Interactive Brokers rounds small fees. The total is rounded to the nearest cent. | T065 |

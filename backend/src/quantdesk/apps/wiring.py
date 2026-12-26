@@ -21,6 +21,7 @@ from quantdesk.core.domain import Bar, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
+from quantdesk.costs.service import CostService
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
 from quantdesk.history.service import Downloads, HistoryService
@@ -62,6 +63,7 @@ class Container:
     downloads: Downloads
     max_price_age: timedelta
     livedata: LiveDataService
+    costs: CostService
     price_source: PriceSource | None
     """None until a broker is connected (T064, T065). Until then every price is missing."""
     http: AsyncClient
@@ -176,6 +178,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         downloads=Downloads(database, clock, instruments, history, {"alpaca": alpaca}),
         max_price_age=max_price_age,
         livedata=LiveDataService(database, clock, calendar, max_price_age, minutes),
+        costs=CostService.load(),
         price_source=None,
         http=http,
         parameters=ParameterService(database, clock),
