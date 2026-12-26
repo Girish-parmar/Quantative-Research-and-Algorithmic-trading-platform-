@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from quantdesk.core.config import ConfigError, load_settings
+from quantdesk.core.config import ConfigError, load_settings, settings_from_environment
 from quantdesk.core.domain import Mode
 
 DEFAULT = Path(__file__).resolve().parents[4] / "config/default.toml"
@@ -80,3 +80,9 @@ def test_the_password_is_never_shown() -> None:
         load_settings(DEFAULT, ENV | {"QUANTDESK__API__PORT": SECRET})
     assert SECRET not in str(caught.value)
     assert caught.value.__cause__ is None
+
+
+def test_the_settings_file_can_be_chosen(tmp_path: Path) -> None:
+    path = changed(tmp_path, "port = 8000", "port = 8001")
+    assert settings_from_environment(ENV).api.port == 8000
+    assert settings_from_environment(ENV | {"QUANTDESK_CONFIG_FILE": str(path)}).api.port == 8001

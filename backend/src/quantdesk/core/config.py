@@ -11,6 +11,7 @@ from quantdesk.core.domain import Mode
 
 ENV_PREFIX = "QUANTDESK"
 CONFIG_FILE_VARIABLE = "QUANTDESK_CONFIG_FILE"
+DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
 
 
 class ConfigError(Exception):
@@ -99,3 +100,8 @@ def load_settings(path: Path, environment: Mapping[str, str]) -> Settings:
             for item in error.errors(include_input=False, include_context=False, include_url=False)
         ]
     raise ConfigError("; ".join(problems))
+
+
+def settings_from_environment(environment: Mapping[str, str]) -> Settings:
+    """Use the file named by QUANTDESK_CONFIG_FILE, or the one in this project."""
+    return load_settings(Path(environment.get(CONFIG_FILE_VARIABLE, DEFAULT_FILE)), environment)
