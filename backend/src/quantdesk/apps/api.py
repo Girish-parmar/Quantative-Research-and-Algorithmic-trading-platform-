@@ -23,6 +23,7 @@ from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.logging import configure_logging
 from quantdesk.instruments.api import instruments_router
+from quantdesk.notifications.api import notifications_router
 from quantdesk.parameters.api import parameters_router
 from quantdesk.settings.api import settings_router
 from quantdesk.users.api import users_router
@@ -63,6 +64,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(users_router(container.users))
     app.include_router(instruments_router(container.instruments, container.clock))
     app.include_router(parameters_router(container.parameters))
+    app.include_router(notifications_router(container.notifications))
     return app
 
 

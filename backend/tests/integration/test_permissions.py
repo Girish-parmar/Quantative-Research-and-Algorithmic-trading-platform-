@@ -43,6 +43,9 @@ EXPECTED = {
     "GET /api/v1/parameters/sets": P.VIEW,
     "GET /api/v1/parameters/sets/{set_id}": P.VIEW,
     "POST /api/v1/parameters/formula/check": P.RESEARCH,
+    "GET /api/v1/notifications": P.SIGNED_IN,
+    "POST /api/v1/notifications/{alert_id}/accept": P.SIGNED_IN,
+    "POST /api/v1/notifications/test": P.SIGNED_IN,
 }
 
 

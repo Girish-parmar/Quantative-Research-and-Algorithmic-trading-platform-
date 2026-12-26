@@ -1,12 +1,14 @@
 """The only place where adapters are chosen and connected."""
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from pydantic import SecretStr
 from redis.asyncio import Redis
 
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
+from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
@@ -15,6 +17,8 @@ from quantdesk.core.database import Database
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.instruments.service import InstrumentService
+from quantdesk.notifications.channels import build_channels
+from quantdesk.notifications.service import NotificationService, Recipients
 from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
 from quantdesk.users.service import UserService
@@ -36,6 +40,7 @@ class Container:
     users: UserService
     instruments: InstrumentService
     parameters: ParameterService
+    notifications: NotificationService
 
     async def close(self) -> None:
         await self.redis.aclose()
@@ -60,6 +65,16 @@ def _connect_redis(settings: RedisSettings) -> Redis:
     )
 
 
+def _owners(access: AccessService) -> Recipients:
+    """System alerts go to the owner."""
+
+    async def owners() -> list[UUID]:
+        people = await access.accounts()
+        return [a.user_id for a in people if a.role is Role.OWNER and a.status is AccountStatus.ACTIVE]
+
+    return owners
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -67,17 +82,21 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     database = Database(settings.database)
     box = SecretBox(settings.security.master_key.get_secret_value())
     access = AccessService(database, clock, box, settings.security)
+    user_settings = SettingsService(database, clock)
     return Container(
         settings=settings,
         clock=clock,
         database=database,
         redis=redis,
         bus=RedisBus(redis),
-        user_settings=SettingsService(database, clock),
+        user_settings=user_settings,
         access=access,
         secrets=SecretStore(database, clock, box),
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
         instruments=InstrumentService(database),
         parameters=ParameterService(database, clock),
+        notifications=NotificationService(
+            database, clock, user_settings, build_channels(settings.notifications), _owners(access)
+        ),
     )
