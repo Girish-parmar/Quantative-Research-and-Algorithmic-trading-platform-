@@ -73,6 +73,10 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-065 | 2026-12-27 | T035 | Buying an option without a bid is refused too. | It could never be sold again. |
 | D-066 | 2026-12-27 | T035 | The strength `k` is fitted per kind of instrument and per mode, from the newest 1,000 fills *(my choice)*. Paper fills can raise it above 1 but never lower it. | A paper fill moves no market, so it cannot prove that trading is cheap. |
 | D-067 | 2026-12-27 | T035 | The liquidity score is the room that is left before the nearest limit, from 1 to 0 *(my choice)*. | The specification asks for a score but gives no formula. |
+| D-068 | 2026-12-27 | T040 | Custom code runs in its own process, and the Linux kernel (seccomp) refuses it every system call except calculating. If the kernel cannot do that, no custom code runs. | A design rule asks for no network, secrets or files. This adds no library and also stops direct calls to the system. |
+| D-069 | 2026-12-27 | T040 | Python indicators can be saved only with the owner's system permission and a recent one-time code. Formulas need the research permission. | The low-level design allows custom Python only for the owner. |
+| D-070 | 2026-12-27 | T040 | Before saving, a Python indicator is tried on made-up prices, cut at up to 300 places, with the usual, lowest and highest value of each parameter. | It catches use of the future, but it is a test and not a proof. The feature leak finder and the backtest check again on real data. |
+| D-071 | 2026-12-27 | T040 | RSI, ATR and ADX begin and smooth like TA-Lib 0.8.4, the source of the reference values. VWAP starts again each UTC day. Custom code gets 10 seconds and 1 GB *(my choice)*. | Other programs start their averages in other ways, so their first values differ a little. US sessions do not cross midnight in UTC. |
 
 ## Library licences
 

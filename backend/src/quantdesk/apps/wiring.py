@@ -26,6 +26,8 @@ from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
 from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
+from quantdesk.indicators.sandbox import Sandbox
+from quantdesk.indicators.service import IndicatorService
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.livedata.ports import PriceSource
@@ -70,6 +72,7 @@ class Container:
     """None until a broker is connected (T064, T065). Until then every price is missing."""
     http: AsyncClient
     parameters: ParameterService
+    indicators: IndicatorService
     notifications: NotificationService
     operations: OperationsService
 
@@ -185,6 +188,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         price_source=None,
         http=http,
         parameters=ParameterService(database, clock),
+        indicators=IndicatorService(database, clock, Sandbox()),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
     )
