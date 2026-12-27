@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from quantdesk.core.domain import Mode, OrderState, Permission, Principal, Side, requires
 from quantdesk.orders.models import Check, Problem, SavedOrder
-from quantdesk.orders.service import OrderService
+from quantdesk.orders.service import OWNER_TIME, OrderService
 
 
 class OrderLegView(BaseModel):
@@ -37,6 +37,10 @@ class OrderView(BaseModel):
     sent_at: datetime | None
     cancel_asked: bool
     is_open: bool
+    is_approved: bool
+    """The owner agreed. It is sent after one more look of risk."""
+    approve_until: datetime | None
+    """Only for an order that waits for the owner."""
 
 
 class EventView(BaseModel):
@@ -93,6 +97,10 @@ def _order(item: SavedOrder) -> OrderView:
         sent_at=item.sent_at,
         cancel_asked=item.cancel_asked,
         is_open=item.is_open,
+        is_approved=item.approved_by is not None,
+        approve_until=item.updated_at + OWNER_TIME
+        if item.state is OrderState.WAITING_FOR_OWNER and item.approved_by is None
+        else None,
     )
 
 

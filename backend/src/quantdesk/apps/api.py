@@ -196,7 +196,9 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(portfolio_router(container.portfolio, container.clock))
     app.include_router(performance_router(container.performance))
     settings = container.settings
-    app.include_router(risk_router(container.risk, settings.order_limits, settings.risk_limits))
+    app.include_router(
+        risk_router(container.risk, settings.order_limits, settings.risk_limits, container.orders.snapshot)
+    )
     app.include_router(notifications_router(container.notifications))
     app.include_router(operations_router(container.operations))
     return app

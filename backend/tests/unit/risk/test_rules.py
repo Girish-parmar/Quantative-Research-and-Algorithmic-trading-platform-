@@ -29,6 +29,7 @@ from quantdesk.market_events.models import EventKind
 from quantdesk.risk.errors import UnknownValueError
 from quantdesk.risk.models import Outcome, RiskSnapshot
 from quantdesk.risk.ports import RiskRule
+from quantdesk.risk.rules.portfolio_rules import usage
 from quantdesk.risk.service import always, for_new_risk
 
 ALLOW, SHRINK, REFUSE = Outcome.ALLOW, Outcome.SHRINK, Outcome.REFUSE
@@ -329,3 +330,39 @@ def test_every_rule_has_an_allow_and_a_refuse_test_and_every_size_rule_a_shrink_
 def test_a_missing_number_makes_the_rule_fail(name: str, intent: OrderIntent, state: RiskSnapshot) -> None:
     with pytest.raises(UnknownValueError):
         rule(name).check(intent, state)
+
+
+def test_how_much_of_each_limit_is_used() -> None:
+    item = share()
+    other = share("OTHER")
+    now = snapshot(
+        facts(item, "50"),
+        facts(other, "20"),
+        equity=D(98_000),
+        peak_equity=D(112_000),
+        positions={item.id: D(100)},
+        working=(working(leg(other, BUY, 49)), working(leg(item, SELL, 100, opens=False))),
+        orders_last_minute=3,
+    )
+    found = {use.rule: use for use in usage(now, limits()[1])}
+    assert found["daily_loss"].used == D("0.02")
+    assert found["drawdown"].used == D("0.125")
+    # The working purchase counts as if it was filled. The working sale does not help yet.
+    assert found["total_exposure"].used == D(5980) / D(98_000)
+    assert found["position_limit"].used == D(5000) / D(98_000)
+    assert found["loss_in_a_move"].used == D(598) / D(98_000)
+    assert found["futures_margin"].used == 0
+    assert (found["orders_per_minute"].used, found["orders_per_minute"].is_count) == (D(3), True)
+    file = limits()[1]
+    assert found["daily_loss"].limit == file.loss.max_daily_loss
+    assert found["position_limit"].limit == file.portfolio.max_position
+
+
+def test_a_gain_uses_nothing_and_what_is_not_known_is_not_zero() -> None:
+    gain = {use.rule: use.used for use in usage(snapshot(equity=D(101_000)), limits()[1])}
+    assert (gain["daily_loss"], gain["drawdown"], gain["total_exposure"]) == (D(0), D(0), D(0))
+    lost = {use.rule: use.used for use in usage(snapshot(equity=None), limits()[1])}
+    assert [lost.pop("orders_per_minute"), set(lost.values())] == [0, {None}]
+    item = share()
+    price_missing = {use.rule: use.used for use in usage(snapshot(positions={item.id: D(1)}), limits()[1])}
+    assert (price_missing["total_exposure"], price_missing["daily_loss"]) == (None, D(0))

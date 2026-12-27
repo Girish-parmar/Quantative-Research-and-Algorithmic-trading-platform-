@@ -6,6 +6,7 @@ import { clock } from "../shared/format";
 import { type LiveUpdates, useConnection } from "../shared/live";
 import { fit, Link, usePath } from "../shared/router";
 import { Button, ProblemNote, useAction } from "../shared/ui";
+import { EmergencyButton, EmergencyNote } from "./Emergency";
 import { ModeMark } from "./ModeMark";
 import { SCREENS } from "./screens";
 
@@ -18,8 +19,10 @@ export function Shell({ mode, live, children }: { mode: Session["mode"]; live: L
       <TopBar live={live} />
       <main id="content" tabIndex={-1}>
         <LostConnection live={live} />
+        <EmergencyNote />
         <div className="content">{children}</div>
       </main>
+      <EmergencyButton />
     </div>
   );
 }

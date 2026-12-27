@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -39,7 +39,7 @@ _CANCEL_AGAIN = timedelta(seconds=10)
 _RESUME = timedelta(minutes=1)
 """After a restart an unsent order may go on for this long. Then it is too old (my choice)."""
 _NOT_SENT = {S.CREATED, S.APPROVED, S.WAITING_FOR_OWNER}
-_OWNER_TIME = timedelta(minutes=5)
+OWNER_TIME = timedelta(minutes=5)
 """The time to approve an order. Prices move on (my choice)."""
 CHECK_EVERY = timedelta(minutes=5)
 _CHECK_TOO_OLD = timedelta(minutes=15)
@@ -51,6 +51,10 @@ _LONG_AGO = timedelta(days=7)
 _FIRST_LOOK_BACK = timedelta(days=7)
 _OVERLAP = timedelta(hours=1)
 _READ_SECONDS = 20
+
+
+def _midnight(now: datetime) -> datetime:
+    return datetime.combine(now.astimezone(_NEW_YORK), time(), _NEW_YORK)
 
 
 def _whole(order: SavedOrder | None) -> Decimal:
@@ -79,8 +83,23 @@ class AccountSnapshot:
         self._order = order
 
     async def read(self, intent: OrderIntent, as_of: datetime) -> RiskSnapshot:
-        account_id = intent.account_id
-        order = self._order
+        order, account_id = self._order, intent.account_id
+        found = await self.account(account_id, as_of, {leg.instrument_id for leg in intent.legs})
+        entries = await self._store.entries_since(
+            account_id, intent.strategy_version_id, _midnight(as_of), order.entry_id if order else None
+        )
+        return replace(
+            found,
+            entries_today=entries,
+            fees_per_unit=await self._market.fees_per_unit(intent, as_of),
+            planned_loss=self._planned_loss,
+            whole=_whole(order),
+        )
+
+    async def account(
+        self, account_id: UUID, as_of: datetime, also: Collection[UUID] = frozenset()
+    ) -> RiskSnapshot:
+        """The account as it is now, without a new order."""
         value = await self._books.value(account_id)
         working = [
             order
@@ -88,10 +107,9 @@ class AccountSnapshot:
             if order.state is not S.CREATED and order.left
         ]
         positions = _positions(value)
-        ids = {leg.instrument_id for leg in intent.legs} | set(positions)
+        ids = {*also, *positions}
         ids |= {leg.instrument_id for order in working for leg in order.left}
-        midnight = datetime.combine(as_of.astimezone(_NEW_YORK), time(), _NEW_YORK)
-        start, peak = await self._history(value, midnight)
+        start, peak = await self._history(value, _midnight(as_of))
         return RiskSnapshot(
             account_id=account_id,
             as_of=as_of,
@@ -112,13 +130,9 @@ class AccountSnapshot:
             ),
             facts=await self._market.facts(ids, as_of),
             orders_last_minute=await self._store.sent_since(account_id, as_of - timedelta(minutes=1)),
-            entries_today=await self._store.entries_since(
-                account_id, intent.strategy_version_id, midnight, order.entry_id if order else None
-            ),
-            fees_per_unit=await self._market.fees_per_unit(intent, as_of),
+            entries_today=0,
+            fees_per_unit=None,
             blocked=await self.blocked(account_id, as_of),
-            planned_loss=self._planned_loss,
-            whole=_whole(order),
         )
 
     async def _history(
@@ -260,6 +274,10 @@ class OrderService:
         parts, planned = self._parts, order.planned_loss if order else None
         return AccountSnapshot(parts.store, parts.books, parts.market, parts.safety, planned, order)
 
+    async def snapshot(self, account_id: UUID) -> RiskSnapshot:
+        """What risk would see now, to show how much of each limit is used."""
+        return await self._reader().account(account_id, self._clock.now())
+
     async def blocked(self, account_id: UUID) -> tuple[str, ...]:
         """Why no new position may begin now."""
         return await self._reader().blocked(account_id, self._clock.now())
@@ -278,7 +296,7 @@ class OrderService:
         def agree(order: SavedOrder, _: object) -> SavedOrder:
             if order.state is not S.WAITING_FOR_OWNER or order.cancel_asked:
                 raise OrderStateError("This order does not wait for an approval.")
-            if self._clock.now() - order.updated_at > _OWNER_TIME:
+            if self._clock.now() - order.updated_at > OWNER_TIME:
                 raise OrderStateError("This order waited too long. A new one is needed.")
             return replace(order, approved_by=order.approved_by or by)
 
@@ -438,7 +456,7 @@ class OrderService:
             await self._look_up(order, await self._parts.brokers.of(order.intent.account_id))
         elif state in {S.CREATED, S.APPROVED} and now - order.updated_at > _RESUME:
             await self._stop(order)
-        elif state is S.WAITING_FOR_OWNER and now - order.updated_at > _OWNER_TIME:
+        elif state is S.WAITING_FOR_OWNER and now - order.updated_at > OWNER_TIME:
             await self._move(order.id, S.EXPIRED, "Nobody approved it in time.")
         elif order.cancel_asked and _may_tell(order, now):
             await self._stop(order)

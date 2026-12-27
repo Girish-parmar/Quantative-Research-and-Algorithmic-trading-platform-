@@ -143,6 +143,7 @@ EXPECTED = {
     "POST /api/v1/strategies/versions/{version_id}/states": P.TRADE,
     "GET /api/v1/risk/limits": P.VIEW,
     "GET /api/v1/risk/decisions": P.VIEW,
+    "GET /api/v1/risk/usage/{account_id}": P.VIEW,
     "GET /api/v1/notifications": P.SIGNED_IN,
     "GET /api/v1/operations/health": P.MANAGE_SYSTEM,
     "GET /api/v1/operations/errors": P.MANAGE_SYSTEM,

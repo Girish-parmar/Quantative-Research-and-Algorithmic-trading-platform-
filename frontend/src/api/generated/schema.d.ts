@@ -1881,6 +1881,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/risk/usage/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Usage */
+        get: operations["read_usage_api_v1_risk_usage__account_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/risk/decisions": {
         parameters: {
             query?: never;
@@ -3733,6 +3750,10 @@ export interface components {
             cancel_asked: boolean;
             /** Is Open */
             is_open: boolean;
+            /** Is Approved */
+            is_approved: boolean;
+            /** Approve Until */
+            approve_until: string | null;
         };
         /**
          * Outcome
@@ -4992,6 +5013,29 @@ export interface components {
              * Format: date-time
              */
             begun_at: string;
+        };
+        /** UsageView */
+        UsageView: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Blocked */
+            blocked: string[];
+            /** Uses */
+            uses: components["schemas"]["UseView"][];
+        };
+        /** UseView */
+        UseView: {
+            /** Rule */
+            rule: string;
+            /** Used */
+            used: string | null;
+            /** Limit */
+            limit: string;
+            /** Is Count */
+            is_count: boolean;
         };
         /** ValueView */
         ValueView: {
@@ -9745,6 +9789,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LimitsView"];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
+    read_usage_api_v1_risk_usage__account_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageView"];
                 };
             };
             /** @description It failed */

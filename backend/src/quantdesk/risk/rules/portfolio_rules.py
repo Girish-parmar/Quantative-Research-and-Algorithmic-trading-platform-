@@ -3,12 +3,71 @@
 from collections.abc import Callable, Iterable
 from decimal import Decimal
 
-from quantdesk.core.config import PortfolioLimits
+from quantdesk.core.config import PortfolioLimits, RiskLimits
 from quantdesk.instruments.models import Kind
-from quantdesk.risk.models import ZERO, Book, Case, Quantities, Trade, known, max_loss
+from quantdesk.risk.errors import UnknownValueError
+from quantdesk.risk.models import (
+    ZERO,
+    Book,
+    Case,
+    Quantities,
+    RiskSnapshot,
+    Trade,
+    Use,
+    known,
+    max_loss,
+    plus,
+    signed,
+)
 from quantdesk.risk.rules.order_rules import Fitting
 
 _MOVE = Decimal("0.10")
+
+
+def usage(snapshot: RiskSnapshot, limits: RiskLimits) -> tuple[Use, ...]:
+    """The same arithmetic as the rules, without a new order. Working entries count as if they were filled."""
+    book, held = Book(snapshot.facts), plus(snapshot.positions)
+    opening = [leg for order in snapshot.working for leg in order.legs if leg.opens_position]
+    both = [held, plus(held, *({leg.instrument_id: signed(leg)} for leg in opening))]
+
+    def largest(measure: Callable[[Quantities], Decimal], *, together: bool = True) -> Decimal:
+        parts = [[measure(group) for group in book.groups(each).values()] for each in both]
+        return max(sum(item, ZERO) if together else max(item, default=ZERO) for item in parts)
+
+    def fall(start: Decimal | None) -> Decimal:
+        begin = known(start, "earlier account value")
+        return max(begin - known(snapshot.equity, "account value"), ZERO) / begin
+
+    def part(amount: Decimal) -> Decimal:
+        return amount / known(snapshot.equity, "account value")
+
+    most, loss = limits.portfolio, limits.loss
+    found: tuple[tuple[str, Decimal, Callable[[], Decimal]], ...] = (
+        ("daily_loss", loss.max_daily_loss, lambda: fall(snapshot.day_start_equity)),
+        ("drawdown", loss.max_drawdown, lambda: fall(snapshot.peak_equity)),
+        ("total_exposure", most.max_total_exposure, lambda: part(largest(book.exposure))),
+        ("position_limit", most.max_position, lambda: part(largest(book.exposure, together=False))),
+        ("futures_margin", most.max_futures_margin, lambda: part(max(_margin(book, each) for each in both))),
+        (
+            "loss_in_a_move",
+            most.max_loss_in_10_percent_move,
+            lambda: part(largest(lambda group: book.loss_in_a_move(group, _MOVE))),
+        ),
+    )
+    orders = Use(
+        "orders_per_minute",
+        Decimal(snapshot.orders_last_minute),
+        Decimal(loss.max_orders_per_minute),
+        is_count=True,
+    )
+    return (*(Use(rule, _or_none(used), limit) for rule, limit, used in found), orders)
+
+
+def _or_none(used: Callable[[], Decimal]) -> Decimal | None:
+    try:
+        return used()
+    except UnknownValueError:
+        return None
 
 
 def _every_group(case: Case, units: int, measure: Callable[[Quantities], Decimal]) -> list[list[Decimal]]:

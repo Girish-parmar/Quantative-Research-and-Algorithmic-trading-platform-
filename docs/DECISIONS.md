@@ -289,6 +289,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-281 | 2026-12-27 | T094 | "No edge was shown" stands beside every trading result, unless there are enough trades and the whole 95% range of the average trade is above zero. Attempts of all versions of a strategy count together. | A few lucky trades must not look like proof. |
 | D-282 | 2026-12-27 | T094 | When the server asks for a new phone code, a box asks for it once and sends the same request again, with the same key. This is only for changes, not for reading. | The owner does not lose what was typed, and nothing is sent twice. A page that only reads must not open boxes by itself. |
 | D-283 | 2026-12-27 | T094 | Closing a page is no longer reported as an error. | Every closed page raised a "high" alert. Alerts that mean nothing hide the ones that do. |
+| D-284 | 2026-12-27 | T095 | A new read-only route, `GET /api/v1/risk/usage/{account_id}`, shows how much of each limit is used. Orders that still wait count as if they were filled. What cannot be calculated is shown as missing, never as zero. | The risk screen has to show the same numbers that the order check uses. |
+| D-285 | 2026-12-27 | T095 | No screen can make an order. The order screens only show, approve, refuse and cancel. An order that waits shows until when; after that moment there is no button. | Orders come from strategies only, so each one passes the same checks. An old answer must not send an order at a new price. |
+| D-286 | 2026-12-27 | T095 | Paper and live differ in words, in color, in the frame, in the pattern and in the size of the mark. The question before an order also has other words. | Color alone is not enough for everybody. |
+| D-287 | 2026-12-27 | T095 | The emergency button is at the same place on every page. It takes two clicks and no typing, and works on all connected accounts. Pausing and cancelling need no phone code; closing everything needs the owner and a code. Going back needs a comparison with the broker without a difference. | Stopping must be fast. Trading again may be slow. |
+| D-288 | 2026-12-27 | T095 | While an emergency level is on, a yellow strip on every page says so and why. | Red is kept for losses, danger and live money. |
 
 ## Library licences
 

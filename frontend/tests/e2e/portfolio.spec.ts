@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { approved, box, call, saveStrategy } from "./strategies";
+import { approved, box, call, openAccount, saveStrategy } from "./strategies";
 import { as, checkAccess, expect, fits, test } from "./helpers";
 import { database, headers, oldLogin, ownerSecret, PAGE, phoneCode, python } from "./stack/stack";
 
@@ -11,17 +11,6 @@ type Entry = { book: string; amount: string };
 type Line = { kind: string; entries: Entry[]; reason: string };
 
 const dollars = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", signDisplay: "negative" }).format(value);
-
-async function openAccount(page: Page): Promise<{ id: string; name: string }> {
-  const name = `Paper ${crypto.randomUUID().slice(0, 8)}`;
-  await page.goto("/portfolio");
-  const form = box(page, "Open a paper account");
-  await form.getByLabel("Name of the account").fill(name);
-  await form.getByRole("button", { name: "Open it" }).click();
-  await expect(page).toHaveURL(/account=/);
-  await expect(page.getByLabel("Account", { exact: true }).locator("option:checked")).toHaveText(`${name} (paper)`);
-  return { id: new URL(page.url()).searchParams.get("account") ?? "", name };
-}
 
 /** What a broker would report: bought and sold shares, a fee that came later, and one that is not known yet. */
 const trades = (account: string, version: string, fee: string) => python(`

@@ -6009,6 +6009,49 @@
     }
    }
   },
+  "/api/v1/risk/usage/{account_id}": {
+   "get": {
+    "tags": [
+     "risk"
+    ],
+    "summary": "Read Usage",
+    "operationId": "read_usage_api_v1_risk_usage__account_id__get",
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UsageView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/risk/decisions": {
    "get": {
     "tags": [
@@ -10639,6 +10682,22 @@
      "is_open": {
       "type": "boolean",
       "title": "Is Open"
+     },
+     "is_approved": {
+      "type": "boolean",
+      "title": "Is Approved"
+     },
+     "approve_until": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Approve Until"
      }
     },
     "type": "object",
@@ -10657,7 +10716,9 @@
      "updated_at",
      "sent_at",
      "cancel_asked",
-     "is_open"
+     "is_open",
+     "is_approved",
+     "approve_until"
     ],
     "title": "OrderView"
    },
@@ -13980,6 +14041,71 @@
      "begun_at"
     ],
     "title": "TrialView"
+   },
+   "UsageView": {
+    "properties": {
+     "as_of": {
+      "type": "string",
+      "format": "date-time",
+      "title": "As Of"
+     },
+     "blocked": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Blocked"
+     },
+     "uses": {
+      "items": {
+       "$ref": "#/components/schemas/UseView"
+      },
+      "type": "array",
+      "title": "Uses"
+     }
+    },
+    "type": "object",
+    "required": [
+     "as_of",
+     "blocked",
+     "uses"
+    ],
+    "title": "UsageView"
+   },
+   "UseView": {
+    "properties": {
+     "rule": {
+      "type": "string",
+      "title": "Rule"
+     },
+     "used": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Used"
+     },
+     "limit": {
+      "type": "string",
+      "title": "Limit"
+     },
+     "is_count": {
+      "type": "boolean",
+      "title": "Is Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "rule",
+     "used",
+     "limit",
+     "is_count"
+    ],
+    "title": "UseView"
    },
    "ValueView": {
     "properties": {

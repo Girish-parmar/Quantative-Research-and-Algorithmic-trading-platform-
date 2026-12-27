@@ -279,7 +279,28 @@ async def test_routes(trading: Trading) -> None:
     assert (await trader.post(path + "/decline")).status_code == 409
     for missing in ("cancel", "approve", "decline"):
         assert (await trader.post(f"/api/v1/orders/qd-none/{missing}")).status_code == 404
+    used = (await trader.get(f"/api/v1/risk/usage/{trading.account}")).json()
+    assert used["blocked"] == []
+    uses = {item["rule"]: item for item in used["uses"]}
+    assert (D(uses["daily_loss"]["used"]), uses["orders_per_minute"]["is_count"]) == (D(0), True)
+    assert (await trader.get(f"/api/v1/risk/usage/{uuid4()}")).status_code == 404
     await trader.aclose()
+
+
+async def test_the_owner_sees_until_when_an_order_waits(trading: Trading, clock: SimulatedClock) -> None:
+    app, now = create_app(trading.container), clock.now()
+    waits = SavedOrder(trading.wish(1), S.WAITING_FOR_OWNER, now, now)
+    await SavedOrders(trading.container.database).add(waits)
+    person = await trading.container.access.invite("Trader", Role.OWNER)
+    async with browser(app) as owner:
+        owner.cookies.set("__Host-session", await sign_in(trading.container, person.user_id))
+        path = f"/api/v1/orders/{waits.id}"
+        seen = (await owner.get(path)).json()["order"]
+        assert seen["is_approved"] is False
+        assert datetime.fromisoformat(seen["approve_until"]) == now + timedelta(minutes=5)
+        for _ in range(2):
+            told = (await owner.post(path + "/approve")).json()
+            assert (told["is_approved"], told["approve_until"]) == (True, None)
 
 
 async def test_an_entry_in_parts_is_saved_whole(trading: Trading, settings: Settings) -> None:

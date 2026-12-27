@@ -91,12 +91,14 @@ export async function invite(owner: APIRequestContext, name: string, role: Role)
   return (await post(owner, "users", { name, role })) as { token: string; user_id: string };
 }
 
-/** A second login of the owner whose last code is an hour old. */
-export function oldLogin(): string {
+/** A second login of the owner. The last code from the phone was a moment ago, or an hour ago. */
+export const freshLogin = () => login("0 hours");
+export const oldLogin = () => login("1 hour");
+function login(ago: string): string {
   const token = randomBytes(32).toString("base64url");
   const hash = createHash("sha256").update(token).digest("hex");
   database(`insert into sessions (id, token_hash, user_id, created_at, last_seen_at, confirmed_at)
-    select gen_random_uuid(), '${hash}', id, now(), now(), now() - interval '1 hour' from users where role = 'owner'`);
+    select gen_random_uuid(), '${hash}', id, now(), now(), now() - interval '${ago}' from users where role = 'owner'`);
   return token;
 }
 export const ownerSecret = () => readFileSync(PHONE, "utf8");

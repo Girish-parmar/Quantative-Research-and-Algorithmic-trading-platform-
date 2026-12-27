@@ -121,6 +121,17 @@ class ApprovedOrder:
     seal: bytes
 
 
+@dataclass(frozen=True, slots=True)
+class Use:
+    """How much of one limit is used. A part of the account value, or a count."""
+
+    rule: str
+    used: Decimal | None
+    """None if a price or a value is not known. It is never shown as zero."""
+    limit: Decimal
+    is_count: bool = False
+
+
 def known(value: object, name: str, *, zero: bool = False) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite() or value < 0 or (not zero and value == 0):
         raise UnknownValueError(f"The {name} is missing or impossible.")

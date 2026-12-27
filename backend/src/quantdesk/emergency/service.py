@@ -51,7 +51,9 @@ class EmergencyService:
     async def blocks(self, account_id: UUID) -> tuple[str, ...]:
         """Why no new position may begin."""
         found = await self.standing(account_id)
-        return () if found.level is Level.NORMAL else (f"An emergency level is on. {found.reason}",)
+        return (
+            () if found.level is Level.NORMAL else (f"An emergency level is on: {found.reason.rstrip('.')}.",)
+        )
 
     async def stops(self, account_id: UUID) -> str:
         """From level 3 on only the watchdog trades, so that two orders never close the same position."""

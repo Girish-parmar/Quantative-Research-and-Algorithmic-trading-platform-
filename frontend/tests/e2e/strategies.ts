@@ -29,6 +29,18 @@ export async function saveStrategy(page: Page, name: string, symbol: string): Pr
   return { id: ((body.version ?? body) as { id: string }).id, name: full };
 }
 
+/** Opens a paper account on the screen, and stays there. */
+export async function openAccount(page: Page): Promise<{ id: string; name: string }> {
+  const name = `Paper ${crypto.randomUUID().slice(0, 8)}`;
+  await page.goto("/portfolio");
+  const form = box(page, "Open a paper account");
+  await form.getByLabel("Name of the account").fill(name);
+  await form.getByRole("button", { name: "Open it" }).click();
+  await expect(page).toHaveURL(/account=/);
+  await expect(page.getByLabel("Account", { exact: true }).locator("option:checked")).toHaveText(`${name} (paper)`);
+  return { id: new URL(page.url()).searchParams.get("account") ?? "", name };
+}
+
 async function finished(page: Page, path: string, part: string): Promise<void> {
   await expect.poll(async () => ((await call(page, path)).body[part] as { state: string }).state, { timeout: 120_000 }).toBe("done");
 }

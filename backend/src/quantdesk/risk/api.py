@@ -1,5 +1,6 @@
 """Routes to look at limits and decisions. No route changes a limit: they are in the owner's own file."""
 
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated
@@ -10,8 +11,11 @@ from pydantic import BaseModel
 
 from quantdesk.core.config import OrderLimits, RiskLimits
 from quantdesk.core.domain import Mode, Permission, Side, requires
-from quantdesk.risk.models import Decision, Outcome
+from quantdesk.risk.models import Decision, Outcome, RiskSnapshot
+from quantdesk.risk.rules.portfolio_rules import usage
 from quantdesk.risk.service import RiskService
+
+type Snapshots = Callable[[UUID], Awaitable[RiskSnapshot]]
 
 
 class LimitsView(BaseModel):
@@ -51,6 +55,20 @@ class DecisionView(BaseModel):
     decided_at: datetime
 
 
+class UseView(BaseModel):
+    rule: str
+    used: Decimal | None
+    limit: Decimal
+    is_count: bool
+
+
+class UsageView(BaseModel):
+    as_of: datetime
+    blocked: list[str]
+    """Why no new position may begin now."""
+    uses: list[UseView]
+
+
 def _view(item: Decision) -> DecisionView:
     intent = item.intent
     return DecisionView(
@@ -81,13 +99,28 @@ def _view(item: Decision) -> DecisionView:
     )
 
 
-def risk_router(service: RiskService, order: OrderLimits, limits: RiskLimits) -> APIRouter:
+def risk_router(
+    service: RiskService, order: OrderLimits, limits: RiskLimits, snapshot: Snapshots
+) -> APIRouter:
     router = APIRouter(prefix="/api/v1/risk", tags=["risk"])
 
     @router.get("/limits")
     @requires(Permission.VIEW)
     async def read_limits() -> LimitsView:
         return LimitsView(order=order, limits=limits)
+
+    @router.get("/usage/{account_id}")
+    @requires(Permission.VIEW)
+    async def read_usage(account_id: UUID) -> UsageView:
+        now = await snapshot(account_id)
+        return UsageView(
+            as_of=now.as_of,
+            blocked=list(now.blocked),
+            uses=[
+                UseView(rule=use.rule, used=use.used, limit=use.limit, is_count=use.is_count)
+                for use in usage(now, limits)
+            ],
+        )
 
     @router.get("/decisions")
     @requires(Permission.VIEW)

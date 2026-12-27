@@ -99,7 +99,7 @@ function Alerts() {
       <Loaded from={alerts}>{(rows) => (
         <Table caption="Open alerts" rows={rows} id={(row) => row.id} empty="There is no open alert."
           columns={[
-            { head: "Severity", cell: (row) => <strong className={row.severity === "critical" ? "loss" : ""}>{row.severity}</strong> }, { head: "Message", cell: (row) => <><strong>{row.title}</strong><br />{row.body}<br /><span className="small">{time(row.created_at)}</span></> },
+            { head: "Severity", cell: (row) => <strong className={row.severity === "critical" ? "loss" : ""}>{row.severity}</strong> }, { head: "Message", text: true, cell: (row) => <><strong>{row.title}</strong><br />{row.body}<br /><span className="small">{time(row.created_at)}</span></> },
             { head: "Seen", cell: (row) => <Button busy={accept.busy} onClick={() => { void accept.run(row.id); }}>I have seen it</Button> },
           ]} />
       )}</Loaded>
