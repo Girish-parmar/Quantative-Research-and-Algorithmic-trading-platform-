@@ -42,6 +42,17 @@
 .links { padding: 0; list-style: none; }
 .links a { display: inline-block; padding-block: 0.25rem; }
 
+/* What stands beside every result: costs, trades and attempts. */
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); border: 1px solid var(--rule); }
+.facts div { padding: 0.6rem 0.8rem; border-inline-start: 1px solid var(--rule); margin-inline-start: -1px; }
+.facts dt { color: var(--faint); }
+.facts dd:nth-of-type(1) { font-size: 1.35rem; font-weight: 650; }
+.progress { display: grid; gap: 0.4rem; max-width: 28rem; }
+.progress progress { width: 100%; accent-color: var(--ink); }
+.notes { padding-inline-start: 1.2rem; }
+.cell { display: inline-block; min-width: 4rem; padding: 0.15rem 0.4rem; }
+.loss { color: var(--bad); }
+
 .checks { list-style: none; padding: 0; }
 .raw { display: grid; gap: 0.15rem; min-width: 14rem; }
 .raw div { display: flex; justify-content: space-between; gap: 1rem; }

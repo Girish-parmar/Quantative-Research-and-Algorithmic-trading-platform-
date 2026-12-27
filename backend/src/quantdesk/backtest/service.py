@@ -452,7 +452,7 @@ class Simulation:
                 f"The strategy is '{stage.stage}' since {in_new_york(stage.changed_at)}. {stage.reason}"
             )
         if held:
-            found.append(f"{len(held)} positions are still open at the end, at their last price.")
+            found.append(f"Still open at the end, at their last price: {len(held)}.")
         if self._terms.guessed:
             found.append("The fees of the first days are not known. The oldest known fees were used.")
         if setup.cost_multiple:

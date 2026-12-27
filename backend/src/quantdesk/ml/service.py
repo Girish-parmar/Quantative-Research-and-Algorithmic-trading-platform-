@@ -605,7 +605,8 @@ class ModelWorker:
 
 
 def _tried(count: int) -> str:
-    return f"{count} attempts were made on these instruments and days. Each one makes luck more likely."
+    word = "attempt was" if count == 1 else "attempts were"
+    return f"{count} {word} made on these instruments and days. Each one makes luck more likely."
 
 
 type _Some = tuple[list[Track], list[Fee]]

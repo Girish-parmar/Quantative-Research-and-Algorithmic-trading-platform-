@@ -355,8 +355,15 @@ class SavedPrices:
             series = Series(key, timeframe, data.source, adjustment)
             found = await self._history.bars(series, first, last, as_of=now)
             bars[key] = found.bars
-            if found.missing:
-                notes.append(f"{items[key].symbol}: {found.missing} bars are missing.")
+            begins, name = found.bars[0].start, items[key].symbol
+            early = sum(len(s.bar_times(timeframe)) for s in sessions if s.closes <= begins)
+            if early:
+                day = begins.astimezone(_NEW_YORK).date()
+                notes.append(
+                    f"{name}: the prices begin on {day}. Older ones would help the indicators at the start."
+                )
+            if found.missing > early:
+                notes.append(f"{name}: {found.missing - early} bars are missing.")
         return Material(items, Past(timeframe, bars, self._calendar), tuple(notes))
 
     def _first_day(self, timeframe: Timeframe, start: date, bars_before: int) -> datetime:

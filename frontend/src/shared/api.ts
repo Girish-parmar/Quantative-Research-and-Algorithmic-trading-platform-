@@ -1,7 +1,9 @@
 import createClient from "openapi-fetch";
 import type { components, paths } from "../api/generated/schema";
 
-export type Schemas = components["schemas"];
+/** The client gives a pair of numbers as a list, so the names of the types say the same. */
+type Lists<T> = T extends readonly (infer Item)[] ? Lists<Item>[] : T extends object ? { [Key in keyof T]: Lists<T[Key]> } : T;
+export type Schemas = Lists<components["schemas"]>;
 
 /** Every failure on a screen has this shape, also when the application cannot be reached. */
 export class Problem extends Error {

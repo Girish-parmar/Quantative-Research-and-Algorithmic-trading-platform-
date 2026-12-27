@@ -15,8 +15,12 @@ export const shortTime = (zone: string, value: string, withClock: boolean): stri
 export const clock = (value: Date): string => value.toLocaleTimeString("en-GB");
 
 export const number = (value: string | number, digits = 2): string =>
-  new Intl.NumberFormat("en-US", { maximumFractionDigits: digits }).format(value as Exact);
+  new Intl.NumberFormat("en-US", { maximumFractionDigits: digits, signDisplay: "negative" }).format(value as Exact);
+
+/** Dollars and cents. A loss has its sign before the dollar. */
+export const money = (value: string | number, digits = 2): string =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", signDisplay: "negative", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value as Exact);
 
 /** 0.0512 is 5.12%. Always with the same number of decimals, so that a column can be compared. */
 export const percent = (value: string | number, digits = 2): string =>
-  new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value as Exact);
+  new Intl.NumberFormat("en-US", { style: "percent", signDisplay: "negative", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value as Exact);

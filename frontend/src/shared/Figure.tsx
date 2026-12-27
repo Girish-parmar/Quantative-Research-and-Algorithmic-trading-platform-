@@ -5,7 +5,7 @@ import { useDisplay } from "./useDisplay";
 /** What must be said about the data of every chart. A chart cannot be drawn without it. */
 export type About = {
   source: string;
-  /** The time of the newest number. Nothing means that there is none. */
+  /** The time, or only the day, of the newest number. Nothing means that there is none. */
   dataTime: string | null;
   /** How late the numbers are, in words. */
   delay: string;
@@ -22,7 +22,7 @@ export function Figure<T>({ title, about, note, table, children }: Props<T>) {
       <figcaption>
         <h3>{title}</h3>
         <p className="small">
-          Data time: {about.dataTime ? time(about.dataTime) : "unknown"} · {about.delay} · Source: {about.source}
+          Data time: {about.dataTime === null ? "unknown" : about.dataTime.length === 10 ? about.dataTime : time(about.dataTime)} · {about.delay} · Source: {about.source}
           {about.missing > 0 ? <> · <strong>{about.missing} missing</strong></> : null}
         </p>
       </figcaption>

@@ -263,6 +263,22 @@ async def test_the_bars_before_the_first_day_are_loaded(lab: Lab, monkeypatch: p
     )  # for volume and volatility
 
 
+async def test_days_before_the_first_price_are_not_called_missing(container: Container) -> None:
+    item = await add_share(container)
+    bars = day_bars(noise(120, 4), item)
+    await save(container, bars[:80] + bars[83:])
+    version = (await container.strategies.save(daily(), by=OWNER)).version.id
+    ready = await container.strategies.ready(version, {})
+    found = await SavedPrices(container).load(ready, date(2025, 3, 10), date(2025, 6, 2), 500)
+    early, inside = found.notes
+    assert early.endswith(
+        "the prices begin on 2025-01-02. Older ones would help the indicators at the start."
+    )
+    assert inside.endswith(": 3 bars are missing.")
+    late = await SavedPrices(container).load(ready, date(2025, 5, 20), date(2025, 6, 2), 5)
+    assert [note.split(": ")[1] for note in late.notes] == ["3 bars are missing."]
+
+
 async def test_the_research_process_has_its_jobs(container: Container) -> None:
     assert {"beat", "backtests"} <= {job.name for job in research_jobs(container)}
 

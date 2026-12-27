@@ -33,7 +33,7 @@ export function Deploy({ version }: { version: Schemas["VersionView"] }) {
         <>
           <div className="row">
             <Select label="Paper account" value={accountId} choices={all.map((item) => [item.id, item.name] as const)} onChange={setAccount} />
-            <NumberField label="Money for this strategy" unit="In dollars" min={0} value={capital} onChange={setCapital} />
+            <NumberField label="Money for this strategy" unit="In dollars." min={0} value={capital} onChange={setCapital} />
             <Select label="Values" hint="Only the values that passed the final test are accepted." value={setId}
               choices={[["", "The usual values"], ...(sets.data ?? []).map((item) => [item.id, `${item.name}, version ${String(item.version)}`] as const)]} onChange={setSet} />
           </div>

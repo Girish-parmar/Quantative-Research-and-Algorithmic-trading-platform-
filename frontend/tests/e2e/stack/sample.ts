@@ -69,7 +69,7 @@ async def main():
             noise = np.random.default_rng(11 + n).normal(0, 0.007 * (n + 1), len(days))
             price, change, before, rows = 100.0, 0.0, 100.0, []
             for day, step in zip(days, noise):
-                change = (0.45 * change if n == 0 else 0) + float(step)
+                change = (0.75 * change if n == 0 else 0) + float(step)
                 price *= 1 + change
                 prices = (before, max(before, price) * 1.003, min(before, price) * 0.997, price)
                 rows.append(RawBar(day.opens, day.closes, *(D(str(round(x, 2))) for x in prices), D(10**7)))

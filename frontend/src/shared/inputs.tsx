@@ -47,9 +47,10 @@ export function NumberField({ label, hint, error, value, onChange, min, max, ste
 }
 
 function rangeWords(min?: number, max?: number, step?: number, unit?: string): string | undefined {
-  const parts = [min === undefined ? "" : `from ${String(min)}`, max === undefined ? "" : `to ${String(max)}`, step === undefined ? "" : `in steps of ${String(step)}`, unit ?? ""];
+  const parts = [min === undefined ? "" : `from ${String(min)}`, max === undefined ? "" : `to ${String(max)}`, step === undefined ? "" : `in steps of ${String(step)}`];
   const words = parts.filter(Boolean).join(" ");
-  return words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}.` : undefined;
+  const range = words ? `${words.charAt(0).toUpperCase()}${words.slice(1)}.` : "";
+  return [unit ?? "", range].filter(Boolean).join(" ") || undefined;
 }
 
 export function numberMistake(text: string, { min, max, step, required = true }: { min?: number | undefined; max?: number | undefined; step?: number | undefined; required?: boolean }): string | undefined {

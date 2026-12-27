@@ -19,7 +19,7 @@ const PHONE = join(FOLDER, "phone");
 export const ADDRESS = "http://127.0.0.1:18000";
 export const PAGE = "http://127.0.0.1:4173";
 export const PASSWORD = "a long test password";
-const SERVICES = ["api"];
+const SERVICES = ["api", "research"];
 
 export type Role = "owner" | "trader" | "viewer";
 export const stateOf = (role: Role) => join(FOLDER, `${role}.json`);

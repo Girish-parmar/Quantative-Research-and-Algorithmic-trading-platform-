@@ -101,7 +101,7 @@ td .button { min-height: 0; padding-block: 0.15rem; }
 fieldset { border: 1px solid var(--rule); padding: 0.6rem 0.9rem 0.9rem; margin: 0; min-width: 0; }
 fieldset.plain { border: 0; padding: 0; }
 legend { font-weight: 650; padding-inline: 0.35rem; }
-.check { display: flex; gap: 0.5rem; align-items: center; }
+.check { display: flex; gap: 0.5rem; align-items: center; min-height: 1.75rem; }
 textarea.code { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; font-size: 0.92rem; }
 
 .figure { display: grid; gap: 0.5rem; min-width: 0; }

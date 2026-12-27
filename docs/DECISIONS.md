@@ -277,6 +277,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-269 | 2026-12-27 | T092 | A symbol that a scan cannot judge is listed separately with its reason. | Missing data is not the same as "no". |
 | D-270 | 2026-12-27 | T092 | A scan offers only prices, indicators and models, not values of an open position or of a strategy. | A scan has no position, so such a condition could never be answered. |
 | D-271 | 2026-12-27 | T092 | The rotation chart is an open version of the relative rotation graph, and the screen says that commercial charts show other numbers. | The commercial formula is not public. The meaning of "RPG" is still to be confirmed by the owner. |
+| D-272 | 2026-12-27 | T093 | Every result is drawn inside one part that demands costs, trades and attempts. A result that counts no costs says "Not counted". | The three numbers cannot be forgotten on a new screen. |
+| D-273 | 2026-12-27 | T093 | The list of tests shows no results, only links. | A return in a list would stand without its costs, trades and attempts. |
+| D-274 | 2026-12-27 | T093 | Scores of a search and the draws of a check are called "for one day", other Sharpe ratios "for one year". | The program works them out for one day, and mixing both would mislead. |
+| D-275 | 2026-12-27 | T093 | A test names the day on which saved prices begin, apart from bars that are really missing. | Days before the first price were counted as missing bars. |
+| D-276 | 2026-12-27 | T093 | After its final test a strategy offers no more tests, and the final test asks once more before it starts. | It can be done only once. |
 
 ## Library licences
 
