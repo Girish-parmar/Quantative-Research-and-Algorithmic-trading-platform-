@@ -5590,6 +5590,49 @@
     }
    }
   },
+  "/api/v1/portfolio/{account_id}/proof": {
+   "get": {
+    "tags": [
+     "portfolio"
+    ],
+    "summary": "Proof",
+    "operationId": "proof_api_v1_portfolio__account_id__proof_get",
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProofView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/portfolio/{account_id}/ledger": {
    "get": {
     "tags": [
@@ -5811,6 +5854,54 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/quantdesk__performance__api__ReportView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/performance/{account_id}/days": {
+   "get": {
+    "tags": [
+     "performance"
+    ],
+    "summary": "Days",
+    "description": "The value of the account after every trading day.",
+    "operationId": "days_api_v1_performance__account_id__days_get",
+    "parameters": [
+     {
+      "name": "account_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Account Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/quantdesk__performance__api__DayView"
+         },
+         "title": "Response Days Api V1 Performance  Account Id  Days Get"
         }
        }
       }
@@ -7953,6 +8044,43 @@
       "type": "null"
      }
     ]
+   },
+   "DifferenceView": {
+    "properties": {
+     "instrument_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Instrument Id"
+     },
+     "strategy_version_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Strategy Version Id"
+     },
+     "saved": {
+      "type": "string",
+      "title": "Saved"
+     },
+     "ledger": {
+      "type": "string",
+      "title": "Ledger"
+     }
+    },
+    "type": "object",
+    "required": [
+     "instrument_id",
+     "strategy_version_id",
+     "saved",
+     "ledger"
+    ],
+    "title": "DifferenceView"
    },
    "DownloadBody": {
     "properties": {
@@ -11568,6 +11696,39 @@
      "display_name"
     ],
     "title": "ProfileBody"
+   },
+   "ProofView": {
+    "properties": {
+     "lines": {
+      "type": "integer",
+      "title": "Lines"
+     },
+     "books": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "propertyNames": {
+       "$ref": "#/components/schemas/Book"
+      },
+      "type": "object",
+      "title": "Books"
+     },
+     "differences": {
+      "items": {
+       "$ref": "#/components/schemas/DifferenceView"
+      },
+      "type": "array",
+      "title": "Differences"
+     }
+    },
+    "type": "object",
+    "required": [
+     "lines",
+     "books",
+     "differences"
+    ],
+    "title": "ProofView",
+    "description": "What the lines of the ledger say when they are added up one by one."
    },
    "Purpose": {
     "type": "string",
@@ -15257,6 +15418,58 @@
      "names"
     ],
     "title": "FormulaBody"
+   },
+   "quantdesk__performance__api__DayView": {
+    "properties": {
+     "day": {
+      "type": "string",
+      "format": "date",
+      "title": "Day"
+     },
+     "at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At"
+     },
+     "equity": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Equity"
+     },
+     "deposits": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Deposits"
+     }
+    },
+    "type": "object",
+    "required": [
+     "day",
+     "at",
+     "equity",
+     "deposits"
+    ],
+    "title": "DayView",
+    "description": "Nothing means that a price was missing on that day. It is never zero."
    },
    "quantdesk__performance__api__MetricsView": {
     "properties": {

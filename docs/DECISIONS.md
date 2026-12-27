@@ -282,6 +282,13 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-274 | 2026-12-27 | T093 | Scores of a search and the draws of a check are called "for one day", other Sharpe ratios "for one year". | The program works them out for one day, and mixing both would mislead. |
 | D-275 | 2026-12-27 | T093 | A test names the day on which saved prices begin, apart from bars that are really missing. | Days before the first price were counted as missing bars. |
 | D-276 | 2026-12-27 | T093 | After its final test a strategy offers no more tests, and the final test asks once more before it starts. | It can be done only once. |
+| D-277 | 2026-12-27 | T094 | The dashboard is the start page. It shows one account at a time, never a sum of several. | Accounts can hold different kinds of money. One number for all of them would mix paper and, later, live. |
+| D-278 | 2026-12-27 | T094 | A new route adds up every line of the ledger again. The screen compares each total with it, to the last digit, and shows both. If a trade came between the two answers, it asks up to three times. | A total can only be trusted when it is shown to equal the ledger. A trade in between is no mistake. |
+| D-279 | 2026-12-27 | T094 | If one total or one position does not agree, the portfolio and the dashboard say so in red and tell the reader not to trust the numbers. | A quiet difference would be found too late. |
+| D-280 | 2026-12-27 | T094 | A value without a price says "Not known". A trading day without a saved value is a gap in the line. | Zero or a line drawn across the gap would be an invented number. |
+| D-281 | 2026-12-27 | T094 | "No edge was shown" stands beside every trading result, unless there are enough trades and the whole 95% range of the average trade is above zero. Attempts of all versions of a strategy count together. | A few lucky trades must not look like proof. |
+| D-282 | 2026-12-27 | T094 | When the server asks for a new phone code, a box asks for it once and sends the same request again, with the same key. This is only for changes, not for reading. | The owner does not lose what was typed, and nothing is sent twice. A page that only reads must not open boxes by itself. |
+| D-283 | 2026-12-27 | T094 | Closing a page is no longer reported as an error. | Every closed page raised a "high" alert. Alerts that mean nothing hide the ones that do. |
 
 ## Library licences
 

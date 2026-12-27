@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type APIRequestContext, request } from "@playwright/test";
@@ -51,6 +51,9 @@ export function compose(words: string[], input = ""): string {
 /** Runs a Python program inside the API container. */
 export const python = (program: string) => compose(["exec", "-T", "api", "python", "-"], program);
 
+/** Changes the database as its owner. The application itself may not do these things. */
+export const database = (words: string) => compose(["exec", "-T", "postgres", "sh", "-c", 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'], words);
+
 /** The code that a phone would show. `later` counts steps of 30 seconds. */
 export function phoneCode(secret: string, later = 0): string {
   const bits = Array.from(secret, (letter) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter).toString(2).padStart(5, "0"));
@@ -87,6 +90,16 @@ export async function join_(caller: APIRequestContext, name: string, token: stri
 export async function invite(owner: APIRequestContext, name: string, role: Role): Promise<{ token: string; user_id: string }> {
   return (await post(owner, "users", { name, role })) as { token: string; user_id: string };
 }
+
+/** A second login of the owner whose last code is an hour old. */
+export function oldLogin(): string {
+  const token = randomBytes(32).toString("base64url");
+  const hash = createHash("sha256").update(token).digest("hex");
+  database(`insert into sessions (id, token_hash, user_id, created_at, last_seen_at, confirmed_at)
+    select gen_random_uuid(), '${hash}', id, now(), now(), now() - interval '1 hour' from users where role = 'owner'`);
+  return token;
+}
+export const ownerSecret = () => readFileSync(PHONE, "utf8");
 
 async function people(): Promise<void> {
   const output = compose(["exec", "-T", "api", "python", "-m", "quantdesk.apps.api", "create-owner", "Olive"]);

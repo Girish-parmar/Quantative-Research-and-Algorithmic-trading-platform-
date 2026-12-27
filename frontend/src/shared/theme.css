@@ -92,7 +92,7 @@ th.right, td.right { text-align: end; }
 caption { text-align: start; font-weight: 650; padding-block-end: 0.4rem; }
 tbody tr:nth-child(odd) { background: var(--stripe); }
 tbody td { vertical-align: baseline; }
-td .button { min-height: 0; padding-block: 0.15rem; }
+td .button { min-height: 0; padding-block: 0.15rem; white-space: nowrap; }
 .empty { color: var(--faint); }
 
 :is(.panel, .part, form) > .field:not(.wide) { max-width: 28rem; }
@@ -126,3 +126,6 @@ textarea.code { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; fo
 @media (prefers-reduced-motion: no-preference) {
   .button { transition: background-color 120ms, border-color 120ms; }
 }
+
+dialog { inline-size: min(26rem, calc(100vw - 2rem)); padding: 1rem 1.2rem 1.2rem; background: var(--sheet); color: var(--ink); border: 1px solid var(--rule); border-block-start: 3px solid var(--main); }
+dialog::backdrop { background: rgb(10 25 18 / 55%); }

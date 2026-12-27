@@ -110,6 +110,15 @@ class TradeView(BaseModel):
     """How many moments the best and worst come from."""
 
 
+class DayView(BaseModel):
+    """Nothing means that a price was missing on that day. It is never zero."""
+
+    day: date
+    at: datetime | None
+    equity: Decimal | None
+    deposits: Decimal | None
+
+
 def _report(item: Report) -> ReportView:
     return ReportView.model_validate(item)
 
@@ -144,6 +153,17 @@ def performance_router(service: PerformanceService) -> APIRouter:
     ) -> ReportView:
         found = await service.report(account_id, risk_free=risk_free, strategy_version_id=strategy_version_id)
         return _report(found)
+
+    @router.get("/{account_id}/days")
+    @requires(Permission.VIEW)
+    async def days(account_id: UUID) -> list[DayView]:
+        """The value of the account after every trading day."""
+        return [
+            DayView(day=day, at=None, equity=None, deposits=None)
+            if item is None
+            else DayView(day=day, at=item.at, equity=item.equity, deposits=item.deposits)
+            for day, item in await service.days(account_id)
+        ]
 
     @router.get("/{account_id}/trades")
     @requires(Permission.VIEW)

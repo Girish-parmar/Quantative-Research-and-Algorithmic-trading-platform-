@@ -18,6 +18,7 @@ export class Problem extends Error {
 }
 
 export const LOGIN_EXPIRED = "LOGIN_EXPIRED";
+const CONFIRM_NEEDED = "ACCESS_CONFIRM_NEEDED";
 const WAIT = 60_000;
 const AWAY = 60_000;
 
@@ -33,7 +34,30 @@ export function onExpired(tell: () => void): () => void {
   return () => expired.delete(tell);
 }
 
+let ask: (() => Promise<boolean>) | null = null;
+let asking: Promise<boolean> | null = null;
+/** Names what asks the person for a new code from the phone. */
+export function onConfirm(how: () => Promise<boolean>): () => void {
+  ask = how;
+  return () => { ask = null; };
+}
+/** Several requests at once ask only once. */
+export function askCode(): Promise<boolean> {
+  asking ??= (ask?.() ?? Promise.resolve(false)).finally(() => { asking = null; });
+  return asking;
+}
+
+/** A change that needs a new code waits for it and is then sent again with the same key. */
 async function send(request: Request): Promise<Response> {
+  if (request.method === "GET") return once(request);
+  const again = request.clone();
+  const reply = await once(request);
+  if (reply.status !== 403) return reply;
+  const { code } = (await reply.clone().json()) as { code?: string };
+  return code === CONFIRM_NEEDED && (await askCode()) ? once(again) : reply;
+}
+
+async function once(request: Request): Promise<Response> {
   // A page that nobody uses must not keep the login alive.
   if (Date.now() - lastUse > AWAY) request.headers.set("X-Background", "1");
   try {

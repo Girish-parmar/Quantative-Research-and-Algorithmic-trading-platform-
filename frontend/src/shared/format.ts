@@ -21,6 +21,10 @@ export const number = (value: string | number, digits = 2): string =>
 export const money = (value: string | number, digits = 2): string =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", signDisplay: "negative", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value as Exact);
 
+/** A price can have parts of a cent, but never fewer than two decimals. */
+export const price = (value: string | number): string =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value as Exact);
+
 /** 0.0512 is 5.12%. Always with the same number of decimals, so that a column can be compared. */
 export const percent = (value: string | number, digits = 2): string =>
   new Intl.NumberFormat("en-US", { style: "percent", signDisplay: "negative", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value as Exact);

@@ -35,6 +35,7 @@ from quantdesk.portfolio.models import (
     Kind,
     Lot,
     Mark,
+    Proof,
     Saved,
     SavedValue,
     Transaction,
@@ -253,12 +254,17 @@ class PortfolioService:
 
     async def check(self, account_id: UUID, *, repair: bool = False) -> list[Difference]:
         """Work out every position again from the ledger. With `repair` the copy is replaced."""
+        return list((await self.proof(account_id, repair=repair)).differences)
+
+    async def proof(self, account_id: UUID, *, repair: bool = False) -> Proof:
+        """Adds up every line one by one, so that the sums of the screen can be compared with them."""
         async with self._database.transaction() as session:
             repository = PortfolioRepository(session)
             await _account(repository, account_id)
             await repository.lock(account_id)
             saved = await repository.lots(account_id)
-            right = ledger.after({}, (item.change for item in await repository.history(account_id)))
+            changes = [item.change for item in await repository.history(account_id)]
+            right = ledger.after({}, changes)
             if repair:
                 await repository.replace_lots(account_id, saved, right)
         found = [
@@ -269,7 +275,11 @@ class PortfolioService:
         if found:
             problem = LedgerMismatchError(f"{len(found)} saved positions do not agree with the ledger.")
             _LOGGER.error("ledger.positions_differ", exc_info=problem)
-        return found
+        books = dict.fromkeys(Book, ZERO)
+        for change in changes:
+            for entry in change.entries:
+                books[entry.book] += entry.amount
+        return Proof(len(changes), books, tuple(found))
 
     async def value(self, account_id: UUID) -> AccountValue:
         now = self._clock.now()

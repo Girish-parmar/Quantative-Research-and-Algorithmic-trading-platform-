@@ -1739,6 +1739,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/portfolio/{account_id}/proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Proof */
+        get: operations["proof_api_v1_portfolio__account_id__proof_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/portfolio/{account_id}/ledger": {
         parameters: {
             query?: never;
@@ -1802,6 +1819,26 @@ export interface paths {
         };
         /** Report */
         get: operations["report_api_v1_performance__account_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/performance/{account_id}/days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Days
+         * @description The value of the account after every trading day.
+         */
+        get: operations["days_api_v1_performance__account_id__days_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2657,6 +2694,20 @@ export interface components {
             reference: string;
         };
         Detail: number | string | null;
+        /** DifferenceView */
+        DifferenceView: {
+            /**
+             * Instrument Id
+             * Format: uuid
+             */
+            instrument_id: string;
+            /** Strategy Version Id */
+            strategy_version_id: string | null;
+            /** Saved */
+            saved: string;
+            /** Ledger */
+            ledger: string;
+        };
         /** DownloadBody */
         DownloadBody: {
             /** Source */
@@ -4064,6 +4115,20 @@ export interface components {
             display_name: string;
         };
         /**
+         * ProofView
+         * @description What the lines of the ledger say when they are added up one by one.
+         */
+        ProofView: {
+            /** Lines */
+            lines: number;
+            /** Books */
+            books: {
+                [key: string]: string;
+            };
+            /** Differences */
+            differences: components["schemas"]["DifferenceView"][];
+        };
+        /**
          * Purpose
          * @enum {string}
          */
@@ -5413,6 +5478,23 @@ export interface components {
             text: string;
             /** Names */
             names: string[];
+        };
+        /**
+         * DayView
+         * @description Nothing means that a price was missing on that day. It is never zero.
+         */
+        quantdesk__performance__api__DayView: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** At */
+            at: string | null;
+            /** Equity */
+            equity: string | null;
+            /** Deposits */
+            deposits: string | null;
         };
         /** MetricsView */
         quantdesk__performance__api__MetricsView: {
@@ -9415,6 +9497,37 @@ export interface operations {
             };
         };
     };
+    proof_api_v1_portfolio__account_id__proof_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProofView"];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
     history_api_v1_portfolio__account_id__ledger_get: {
         parameters: {
             query?: {
@@ -9539,6 +9652,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["quantdesk__performance__api__ReportView"];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
+    days_api_v1_performance__account_id__days_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["quantdesk__performance__api__DayView"][];
                 };
             };
             /** @description It failed */

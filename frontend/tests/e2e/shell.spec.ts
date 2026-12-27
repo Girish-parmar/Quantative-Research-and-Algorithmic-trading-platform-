@@ -63,7 +63,7 @@ test.describe("when something is wrong", () => {
     await expect(page.getByText(LOST)).toBeVisible();
     await page.waitForTimeout(500);
     let loaded = 0;
-    page.on("response", (reply) => { if (reply.url().includes("/api/v1/users/me")) loaded += 1; });
+    page.on("response", (reply) => { if (reply.url().includes("/api/v1/notifications")) loaded += 1; });
     cut = false;
     await expect(page.getByText(LOST)).toHaveCount(0, { timeout: 15_000 });
     await expect(page.getByRole("status", { name: "Connection" })).toHaveText(/Connected/);
@@ -95,28 +95,28 @@ test.describe("when something is wrong", () => {
     page.on("request", (item) => { if (item.url().includes("/api/v1/")) asked.push(new URL(item.url()).pathname); });
     await page.goto("/");
     await expect(page.getByRole("status", { name: "Connection" })).toHaveText(/Connected/);
-    await expect.poll(() => asked).toContain("/api/v1/users/me");
+    await expect.poll(() => asked).toContain("/api/v1/notifications");
     await page.waitForTimeout(500);
     asked.length = 0;
     socket?.send(JSON.stringify({ number: 8, topics: ["orders"] }));
     await page.waitForTimeout(1_500);
-    expect(asked).not.toContain("/api/v1/users/me");
-    socket?.send(JSON.stringify({ number: 9, topics: ["people"] }));
-    await expect.poll(() => asked).toContain("/api/v1/users/me");
+    expect(asked).not.toContain("/api/v1/notifications");
+    socket?.send(JSON.stringify({ number: 9, topics: ["alerts"] }));
+    await expect.poll(() => asked).toContain("/api/v1/notifications");
     asked.length = 0;
     socket?.send(JSON.stringify({ number: 11, topics: [] }));
-    await expect.poll(() => asked).toContain("/api/v1/users/me");
+    await expect.poll(() => asked).toContain("/api/v1/notifications");
     await expect.poll(() => asked).toContain("/api/v1/auth/session");
   });
 
   test("a failed request shows its message, what to do and its trace ID", async ({ page }) => {
     const body = { code: "SYSTEM_UNAVAILABLE", message: "The store is closed.", action: "Try again soon.", trace_id: "01JTRACE", retryable: true };
-    await page.route("**/api/v1/users/me", (route) => route.fulfill({ status: 503, json: body }));
+    await page.route("**/api/v1/notifications?*", (route) => route.fulfill({ status: 503, json: body }));
     await page.goto("/");
     const alert = page.getByRole("alert").filter({ hasText: "The store is closed." });
     await expect(alert).toContainText("Try again soon.");
     await expect(alert).toContainText("01JTRACE");
-    await page.unroute("**/api/v1/users/me");
+    await page.unroute("**/api/v1/notifications?*");
     await alert.getByRole("button", { name: "Try again" }).click();
     await expect(alert).toHaveCount(0);
   });
@@ -131,7 +131,7 @@ test.describe("when something is wrong", () => {
   });
 
   test("a screen that breaks does not take the menu with it", async ({ page }) => {
-    await page.route("**/api/v1/users/me", (route) => route.fulfill({ status: 200, json: { display_name: { wrong: "shape" } } }));
+    await page.route("**/api/v1/notifications?*", (route) => route.fulfill({ status: 200, json: { display_name: { wrong: "shape" } } }));
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "This screen has a problem" })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Screens" })).toBeVisible();

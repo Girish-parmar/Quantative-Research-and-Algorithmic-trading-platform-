@@ -1,39 +1,16 @@
 import type { Locator, Page } from "@playwright/test";
 import { as, expect, test } from "./helpers";
+import { box, call, saveStrategy } from "./strategies";
 
 test.use(as("trader"));
 test.setTimeout(150_000); // the research process does one test after the other
 
 const LONG = { timeout: 120_000 };
-const box = (page: Page | Locator, name: string) => page.getByRole("region", { name, exact: true });
 const row = (page: Page | Locator, name: string | RegExp) => page.getByRole("row", { name });
-
-/** Holds a share while its price is above the average of the last days. */
-const plan = (name: string, symbol: string, share: number) => {
-  const line = { indicator: "sma", period: "$days" };
-  const rule = (op: string) => ({ left: { price: "close" }, op, right: line });
-  return {
-    schema_version: 1, name, universe: [symbol], timeframe: "1d", data: { source: "sample", prices: "split" }, limits: { max_entries_per_day: 5 },
-    parameters: { days: { type: "int", default: 3, min: 3, max: 6, step: 1 } },
-    sets: [{ id: "main", entry: rule(">"), exit: rule("<"), legs: [{ kind: "share", side: "buy" }], sizing: { method: "share_of_equity", share } }],
-  };
-};
-
-/** Asks the server from inside the page, as this person. */
-const call = (page: Page, path: string, body?: unknown) =>
-  page.evaluate(async ([where, data]) => {
-    const headers = { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() };
-    const reply = await fetch(`/api/v1/${where}`, data === undefined ? {} : { method: "POST", headers, body: JSON.stringify(data) });
-    return { status: reply.status, body: (await reply.json()) as Record<string, unknown> };
-  }, [path, body] as const);
 
 async function strategy(page: Page, name: string, symbol: string): Promise<string> {
   await page.goto("/");
-  // Each run needs its own strategy, because the final test is once for the same rules.
-  const share = 0.005 + (Date.now() % 4000) / 1e6;
-  const { status, body } = await call(page, "strategies", plan(`${name} ${Date.now().toString(36)}`, symbol, share));
-  expect(status).toBe(200);
-  const saved = (body.version ?? body) as { id: string };
+  const saved = await saveStrategy(page, name, symbol);
   await page.goto(`/research?version=${saved.id}`);
   return saved.id;
 }

@@ -88,6 +88,21 @@ class ValueView(BaseModel):
     greeks: list[GreeksView]
 
 
+class DifferenceView(BaseModel):
+    instrument_id: UUID
+    strategy_version_id: UUID | None
+    saved: Decimal
+    ledger: Decimal
+
+
+class ProofView(BaseModel):
+    """What the lines of the ledger say when they are added up one by one."""
+
+    lines: int
+    books: dict[Book, Decimal]
+    differences: list[DifferenceView]
+
+
 class EntryView(BaseModel):
     book: Book
     amount: Decimal
@@ -200,6 +215,24 @@ def portfolio_router(service: PortfolioService, clock: Clock) -> APIRouter:
     @requires(Permission.VIEW)
     async def value(account_id: UUID) -> ValueView:
         return _value(await service.value(account_id))
+
+    @router.get("/{account_id}/proof")
+    @requires(Permission.VIEW)
+    async def proof(account_id: UUID) -> ProofView:
+        found = await service.proof(account_id)
+        return ProofView(
+            lines=found.lines,
+            books=found.books,
+            differences=[
+                DifferenceView(
+                    instrument_id=item.holder.instrument_id,
+                    strategy_version_id=item.holder.strategy_version_id,
+                    saved=item.saved.quantity,
+                    ledger=item.ledger.quantity,
+                )
+                for item in found.differences
+            ],
+        )
 
     @router.get("/{account_id}/ledger")
     @requires(Permission.VIEW)

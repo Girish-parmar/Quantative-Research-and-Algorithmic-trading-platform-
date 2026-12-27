@@ -207,6 +207,16 @@ class AccountValue:
 
 
 @dataclass(frozen=True, slots=True)
+class Proof:
+    """Every line of the ledger added up again, without the copies that make the screens fast."""
+
+    lines: int
+    books: dict[Book, Decimal]
+    differences: tuple[Difference, ...]
+    """Positions whose copy does not agree with the ledger."""
+
+
+@dataclass(frozen=True, slots=True)
 class SavedValue:
     """The account value at one moment, for the history of returns."""
 

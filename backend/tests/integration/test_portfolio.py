@@ -26,7 +26,7 @@ from quantdesk.core.domain import Fill, Mode, Quote, Side
 from quantdesk.instruments.models import Right, Source
 from quantdesk.livedata.models import Beat, PriceEvent
 from quantdesk.portfolio.errors import LedgerMismatchError, PortfolioError
-from quantdesk.portfolio.models import Details, Holder, Kind, Lot
+from quantdesk.portfolio.models import Book, Details, Holder, Kind, Lot
 
 DAY = date(2026, 3, 2)
 NOW = at(DAY, 11)
@@ -321,3 +321,26 @@ async def test_the_routes(container: Container) -> None:
         assert [line["kind"] for line in lines] == ["deposit", "correction"]
         assert len((await client.get(f"{url}/ledger?newest=1")).json()) == 1
         assert (await client.get(f"{base}/{uuid4()}")).status_code == 404
+
+
+async def test_the_proof_adds_up_every_line_again(
+    container: Container, account: UUID, settings: Settings
+) -> None:
+    share, book = await add_share(container), container.portfolio
+    await book.record_fill(account, fill(share, 100, "20", "a", "1.50"), details())
+    await book.record_fill(account, fill(share, -40, "21", "b", "0.50"), details())
+    value, proof = await book.value(account), await book.proof(account)
+    assert proof.lines == 3
+    assert proof.books[Book.CASH] == value.cash == D(10_000) - 2000 + 840 - 2
+    assert (proof.books[Book.FEES], -proof.books[Book.TRADING_PROFIT]) == (value.fees, value.closed_profit)
+    assert proof.books[Book.HOLDINGS] == sum(item.cost for item in value.held) == 1200
+    assert sum(proof.books.values()) == 0
+    assert not proof.differences
+    await change_as_owner(settings, "UPDATE positions SET quantity = 61")
+    async with browser(create_app(container)) as client:
+        user = (await container.access.invite("Vera", Role.VIEWER)).user_id
+        client.cookies.set("__Host-session", await sign_in(container, user))
+        found = (await client.get(f"/api/v1/portfolio/{account}/proof")).json()
+    assert (found["lines"], D(found["books"]["cash"])) == (3, D(8838))
+    (wrong,) = found["differences"]
+    assert (wrong["instrument_id"], D(wrong["saved"]), D(wrong["ledger"])) == (str(share), D(61), D(60))

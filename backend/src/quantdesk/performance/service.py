@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -69,6 +69,17 @@ class PerformanceService:
             trades=summarise(trades),
             split=by_strategy(history, value),
         )
+
+    async def days(self, account_id: UUID) -> list[tuple[date, SavedValue | None]]:
+        """Every trading day between the first and the last saved value. A day without one stays empty."""
+        await self._portfolio.account(account_id)
+        values = await self._portfolio.values(account_id)
+        if not values:
+            return []
+        saved = {item.at.astimezone(_NEW_YORK).date(): item for item in values}
+        sessions = self._calendar.sessions(values[0].at - timedelta(days=1), values[-1].at)
+        days = saved.keys() | {session.day for session in sessions if session.day >= min(saved)}
+        return [(day, saved.get(day)) for day in sorted(days)]
 
     async def closed_trades(self, account_id: UUID, *, newest: int = 100) -> list[ClosedTrade]:
         """The newest first. A trade without saved prices has no best and worst moment."""

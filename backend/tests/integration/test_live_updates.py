@@ -128,6 +128,19 @@ async def test_strangers_and_other_websites_are_refused(
         assert refused.value.response.status_code == 403
 
 
+async def test_a_page_that_is_closed_is_not_an_error(
+    address: str, viewer: tuple[UUID, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    for _ in range(3):
+        async with page(address, viewer[1]) as socket:
+            await message(socket)
+            socket.transport.abort()
+    async with page(address, viewer[1]) as socket:
+        for _ in range(4):
+            await message(socket)
+    assert not [item.getMessage() for item in caplog.records if item.levelname == "ERROR"]
+
+
 async def closed_with(socket: ClientConnection) -> int:
     with pytest.raises(ConnectionClosed) as ended:
         async with asyncio.timeout(5):

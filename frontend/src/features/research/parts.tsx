@@ -14,6 +14,8 @@ export const plain = (value: number | null | undefined, digits = 2) => (value ==
 export const range = (pair: readonly number[] | null | undefined, show: (value: number) => string) => (pair ? pair.map((value) => show(value)).join(" to ") : "missing");
 export const valuesText = (values: Record<string, unknown>) => Object.entries(values).map(([name, value]) => `${name} = ${String(value)}`).join(", ") || "the usual values";
 
+export const sentences = (texts: readonly string[]) => texts.map((text) => (text.endsWith(".") ? text : `${text}.`)).join(" ");
+
 type Costs = { fees: string; slippage: string; borrowing: string };
 export const total = ({ fees, slippage, borrowing }: Costs) => Number(fees) + Number(slippage) + Number(borrowing);
 
@@ -22,7 +24,7 @@ export type Facts = {
   costs: number | null; costParts?: string; /** The costs are a part of the money, not dollars. */ share?: boolean;
   trades: number | null; tradeWord?: string; tradeParts?: string;
   /** Everything that was tried until then. */
-  trials: number;
+  trials: number | null;
   strength?: string; reasons?: readonly string[];
 };
 
@@ -34,15 +36,15 @@ export function Result({ title, facts, side, children }: { title: string; facts:
       <dl className="facts">
         <div><dt>Costs</dt><dd>{costs === null ? "Not counted" : facts.share ? percent(costs) : money(costs)}</dd><dd className="small">{costs === null ? "A real trade always costs something." : facts.costParts}</dd></div>
         <div><dt>{facts.tradeWord ?? "Closed trades"}</dt><dd>{trades === null ? "None" : number(trades, 0)}</dd><dd className="small">{facts.tradeParts}</dd></div>
-        <div><dt>Attempts so far</dt><dd>{number(trials, 0)}</dd><dd className="small">{trials > 1 ? "The best of many can be luck." : "The first one."}</dd></div>
-        {strength ? <div><dt>Evidence</dt><dd>{strength}</dd><dd className="small">{reasons.map((text) => (text.endsWith(".") ? text : `${text}.`)).join(" ")}</dd></div> : null}
+        <div><dt>Attempts so far</dt><dd>{trials === null ? "…" : number(trials, 0)}</dd><dd className="small">{trials === null ? null : trials > 1 ? "The best of many can be luck." : trials === 1 ? "The first one." : "No test was made."}</dd></div>
+        {strength ? <div><dt>Evidence</dt><dd>{strength}</dd><dd className="small">{sentences(reasons)}</dd></div> : null}
       </dl>
       {children}
     </Panel>
   );
 }
 
-const STRENGTH: Record<string, string> = { none: "None", weak: "Weak", enough_for_tests: "Enough for the next test" };
+export const STRENGTH: Record<string, string> = { none: "None", weak: "Weak", enough_for_tests: "Enough for the next test" };
 const ORDER = Object.keys(STRENGTH);
 
 type Tested = { costs: Schemas["CostsView"]; trades: Schemas["TradesView"]; metrics: Schemas["quantdesk__backtest__api__MetricsView"] };

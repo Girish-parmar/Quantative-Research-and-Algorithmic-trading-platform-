@@ -4,6 +4,7 @@ import { PersonContext, type Session, useSession } from "../features/auth/sessio
 import { SignIn } from "../features/auth/SignIn";
 import type { LiveUpdates } from "../shared/live";
 import { Loading, ProblemNote } from "../shared/ui";
+import { ConfirmCode } from "./ConfirmCode";
 import { ModeMark } from "./ModeMark";
 import { CurrentScreen } from "./CurrentScreen";
 import { Shell } from "./Shell";
@@ -31,6 +32,7 @@ export function App({ live }: { live: LiveUpdates }) {
   return (
     <PersonContext value={person}>
       <Shell mode={session.data.mode} live={live}><CurrentScreen /></Shell>
+      <ConfirmCode />
     </PersonContext>
   );
 }

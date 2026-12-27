@@ -148,3 +148,24 @@ async def test_the_routes(container: Container, account: UUID, clock: SimulatedC
         assert datetime.fromisoformat(trade["closed_at"]) == clock.now()
         assert (await client.get(f"/api/v1/performance/{uuid4()}")).status_code == 404
         assert (await client.get(base, params={"risk_free": 2})).status_code == 422
+
+
+async def test_the_days_of_an_account_have_holes(
+    container: Container, account: UUID, clock: SimulatedClock
+) -> None:
+    first = container.calendar.sessions(OPEN, OPEN + timedelta(days=9))
+    for number in (0, 1, 3):
+        clock.move_to(first[number].closes + MINUTE)
+        await container.portfolio.save_value(account, first[number].closes)
+    found = await container.performance.days(account)
+    assert [day for day, _ in found] == [session.day for session in first[:4]]
+    assert [value and value.equity for _, value in found] == [10_000, 10_000, None, 10_000]
+    other = await container.portfolio.open_account("New", Mode.PAPER, by=uuid4())
+    assert await container.performance.days(other.id) == []
+    person = (await container.access.invite("Vera", Role.VIEWER)).user_id
+    async with browser(create_app(container)) as client:
+        client.cookies.set("__Host-session", await sign_in(container, person))
+        rows = (await client.get(f"/api/v1/performance/{account}/days")).json()
+        assert rows[2] == {"day": str(first[2].day), "at": None, "equity": None, "deposits": None}
+        assert (D(rows[3]["equity"]), D(rows[3]["deposits"])) == (D(10_000), D(10_000))
+        assert (await client.get(f"/api/v1/performance/{uuid4()}/days")).status_code == 404

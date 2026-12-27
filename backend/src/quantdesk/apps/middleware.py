@@ -20,6 +20,7 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
 
 from quantdesk.access.api import SESSION_COOKIE
 from quantdesk.access.audit_trail import AuditTrail
@@ -181,6 +182,8 @@ class ErrorMiddleware:
         """A live connection has no answer to send, so the reason is in the closing number."""
         try:
             await self._app(scope, receive, send)
+        except WebSocketDisconnect:
+            return  # the page was closed, or its computer sleeps
         except Exception as error:  # noqa: BLE001 - _named logs it
             named = self._named(error)
             code = 4000 + _STATUS.get(named.code, _REFUSED)

@@ -37,7 +37,7 @@ export function Deploy({ version }: { version: Schemas["VersionView"] }) {
             <Select label="Values" hint="Only the values that passed the final test are accepted." value={setId}
               choices={[["", "The usual values"], ...(sets.data ?? []).map((item) => [item.id, `${item.name}, version ${String(item.version)}`] as const)]} onChange={setSet} />
           </div>
-          {here ? <p role="status">It runs on {known?.name} ({here.stage}). <Link to="/dashboard">See it on the dashboard</Link>.</p> : (
+          {here ? <p role="status">It runs on {known?.name} ({here.stage}). <Link to={`/?account=${accountId}`}>See it on the dashboard</Link>.</p> : (
             <Button look="main" busy={start.busy} disabled={start.busy || !accountId || !capital} onClick={() => { void start.run(); }}>Start on paper</Button>
           )}
           {start.error ? <ProblemNote error={start.error} /> : null}
