@@ -19,6 +19,13 @@
   --warn-ground: #fbecc6;
   --main: #1b3a2a;
   --on-main: #f7faf4;
+  /* Lines of charts, in this order. Checked for colour blindness on this paper; the table has the numbers too. */
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --s4: #f2a600;
+  --s5: #ee7fac;
+  --s6: #008a17;
   --gap: 1rem;
   color-scheme: light;
   font-family: "Archivo Variable", "Archivo Narrow", sans-serif;
@@ -76,6 +83,41 @@ form { display: grid; gap: 0.9rem; }
 .note .small { color: var(--ink); }
 .note .button { margin-block-start: 0.5rem; }
 .loading { color: var(--faint); padding-block: 0.6rem; }
+
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: start; font-size: 0.87rem; font-weight: 650; color: var(--faint); border-block-end: 1.5px solid var(--edge); vertical-align: bottom; }
+th, td { padding: 0.38rem 0.7rem; }
+th.right, td.right { text-align: end; }
+caption { text-align: start; font-weight: 650; padding-block-end: 0.4rem; }
+tbody tr:nth-child(odd) { background: var(--stripe); }
+tbody td { vertical-align: top; }
+.empty { color: var(--faint); }
+
+:is(.panel, .part, form) > .field:not(.wide) { max-width: 28rem; }
+.row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13.5rem, 100%), 1fr)); gap: 0.7rem 1rem; align-items: start; }
+.row > .button { justify-self: start; margin-block-start: 1.55rem; }
+fieldset { border: 1px solid var(--rule); padding: 0.6rem 0.9rem 0.9rem; margin: 0; min-width: 0; }
+fieldset.plain { border: 0; padding: 0; }
+legend { font-weight: 650; padding-inline: 0.35rem; }
+.check { display: flex; gap: 0.5rem; align-items: center; }
+textarea.code { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; font-size: 0.92rem; }
+
+.figure { display: grid; gap: 0.5rem; min-width: 0; }
+.chart { position: relative; min-width: 0; }
+.chart svg { display: block; max-width: 100%; touch-action: pan-y; }
+.chart text { font-size: 12px; fill: var(--faint); }
+.chart .grid { stroke: var(--rule); stroke-width: 1; }
+.chart .cross { stroke: var(--ink); stroke-width: 1; }
+.chart .mark { stroke: var(--faint); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .line { fill: none; stroke: var(--key); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { fill: var(--key); }
+.chart .ring { stroke: var(--sheet); stroke-width: 2; }
+.s1 { --key: var(--s1); } .s2 { --key: var(--s2); } .s3 { --key: var(--s3); } .s4 { --key: var(--s4); } .s5 { --key: var(--s5); } .s6 { --key: var(--s6); }
+.key { display: inline-block; width: 1rem; height: 3px; background: var(--key); margin-inline-end: 0.4rem; vertical-align: middle; }
+.legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.2rem 1.1rem; font-size: 0.87rem; }
+.tip { position: absolute; top: 0.4rem; background: var(--ink); color: #fff; padding: 0.4rem 0.7rem; font-size: 0.87rem; pointer-events: none; max-width: 16rem; z-index: 2; }
+.tip .small { color: #cfe0d2; }
 
 @media (prefers-reduced-motion: no-preference) {
   .button { transition: background-color 120ms, border-color 120ms; }

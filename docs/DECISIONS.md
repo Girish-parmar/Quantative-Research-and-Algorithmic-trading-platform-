@@ -269,6 +269,10 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-261 | 2026-12-27 | T090 | The browser tests of each task are in `frontend/tests/e2e/`, as in D-007. They start the real application with Docker Compose. | It is the only approved place for them, and the test plan asks for real services. |
 | D-262 | 2026-12-27 | T090 | Paper trading looks like striped printer paper. A live screen would be red with other words. The server says which mode it is. | Paper and live must differ in more than colour. |
 | D-263 | 2026-12-27 | T090 | Until T101 the routing of the pages is inside `infra/Dockerfile.frontend`. | `infra/Caddyfile` belongs to T101. For the API every person behind it has the same address, so they share one request limit. T101 must pass the real address on. |
+| D-264 | 2026-12-27 | T091 | The strategy screen edits the saved format itself. What you see after reopening is exactly what is saved, and saving without a change makes no new version. | A second format between screen and server could lose something. |
+| D-265 | 2026-12-27 | T091, T092 | Every chart says the time of its newest number, how late it is, its source and how many numbers are missing. A chart cannot be made without these. A missing number leaves a hole. Every chart also has a table. | Task T092 asks for it; a rule in the code cannot be forgotten. |
+| D-266 | 2026-12-27 | T091, T093 | A draft can only be retired by hand on the strategy screen. A finished test is used as proof beside its result. Live trading has no button. | The server refuses a state without proof anyway. |
+| D-267 | 2026-12-27 | T091 | Own Python code is shown only to the owner. Formulas are for everybody who may do research. | The server has the same rule: a closed process is not a full barrier. |
 
 ## Library licences
 

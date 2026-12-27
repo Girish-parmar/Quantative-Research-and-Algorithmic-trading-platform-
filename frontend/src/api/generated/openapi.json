@@ -1889,6 +1889,7 @@
      "parameters"
     ],
     "summary": "Versions",
+    "description": "All versions of one set. Without a name: the newest version of each set.",
     "operationId": "versions_api_v1_parameters_sets_get",
     "parameters": [
      {
@@ -1904,11 +1905,18 @@
      {
       "name": "name",
       "in": "query",
-      "required": true,
+      "required": false,
       "schema": {
-       "type": "string",
-       "minLength": 1,
-       "maxLength": 100,
+       "anyOf": [
+        {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 100
+        },
+        {
+         "type": "null"
+        }
+       ],
        "title": "Name"
       }
      }
@@ -2924,6 +2932,37 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/VersionView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/strategies/measures": {
+   "get": {
+    "tags": [
+     "strategies"
+    ],
+    "summary": "Measures",
+    "operationId": "measures_api_v1_strategies_measures_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeasuresView"
         }
        }
       }
@@ -9774,6 +9813,39 @@
      "details"
     ],
     "title": "MeasureView"
+   },
+   "MeasuresView": {
+    "properties": {
+     "general": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "General"
+     },
+     "position": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Position"
+     },
+     "strategy": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Strategy"
+     }
+    },
+    "type": "object",
+    "required": [
+     "general",
+     "position",
+     "strategy"
+    ],
+    "title": "MeasuresView",
+    "description": "What conditions can measure, apart from prices and indicators."
    },
    "MethodLine": {
     "properties": {

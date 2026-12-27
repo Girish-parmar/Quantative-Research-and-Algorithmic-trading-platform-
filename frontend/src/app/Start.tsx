@@ -17,7 +17,7 @@ export default function Start() {
       </Panel>
       {others.length > 0 ? (
         <Panel title="Screens">
-          <ul>{others.map((screen) => <li key={screen.path}><Link to={screen.path}>{screen.title}</Link></li>)}</ul>
+          <ul className="links">{others.map((screen) => <li key={screen.path}><Link to={screen.path}>{screen.title}</Link></li>)}</ul>
         </Panel>
       ) : null}
     </Screen>

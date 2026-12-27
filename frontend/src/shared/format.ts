@@ -6,6 +6,12 @@ export const time = (zone: string, value: string | Date): string =>
     timeZone: zone, day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short",
   }).format(new Date(value));
 
+/** For the axis of a chart: the day, or day and time when the bars are shorter than a day. */
+export const shortTime = (zone: string, value: string, withClock: boolean): string =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone, day: "numeric", month: "short", ...(withClock ? { hour: "2-digit", minute: "2-digit" } : { year: "2-digit" }),
+  }).format(new Date(value));
+
 export const clock = (value: Date): string => value.toLocaleTimeString("en-GB");
 
 export const number = (value: string | number, digits = 2): string =>

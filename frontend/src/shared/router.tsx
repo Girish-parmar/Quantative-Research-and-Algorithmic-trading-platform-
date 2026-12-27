@@ -18,8 +18,9 @@ export function useUnsaved(changed: boolean): void {
   }, [changed]);
 }
 
-export function go(path: string, { replace = false } = {}): void {
-  if (!mayLeave()) return;
+/** `saved` is for the step right after saving: nothing can be lost any more. */
+export function go(path: string, { replace = false, saved = false } = {}): void {
+  if (!saved && !mayLeave()) return;
   history[replace ? "replaceState" : "pushState"](null, "", path);
   scrollTo(0, 0);
   tell();

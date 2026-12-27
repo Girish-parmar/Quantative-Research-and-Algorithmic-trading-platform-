@@ -32,6 +32,14 @@ async def test_a_change_makes_a_new_version_and_keeps_the_old(service: Parameter
     assert [s.version for s in await service.versions(STRATEGY, "calm")] == [2, 1]
 
 
+async def test_without_a_name_the_newest_of_each_set_is_listed(service: ParameterService) -> None:
+    await service.save(STRATEGY, "calm", SPACE, {}, by=ANNA)
+    calm = await service.save(STRATEGY, "calm", SPACE, {"target": "0.05"}, by=ANNA)
+    wild = await service.save(STRATEGY, "wild", SPACE, {"target": "0.30"}, by=ANNA)
+    await service.save(uuid4(), "other", SPACE, {}, by=ANNA)
+    assert await service.newest(STRATEGY) == [calm, wild]
+
+
 async def test_saving_the_same_values_makes_no_new_version(service: ParameterService) -> None:
     first = await service.save(STRATEGY, "calm", SPACE, {}, by=ANNA)
     assert await service.save(STRATEGY, "calm", SPACE, {"target": "0.1"}, by=ANNA) == first

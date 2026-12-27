@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type APIRequestContext, request } from "@playwright/test";
+import { sampleData } from "./sample";
 
 /**
  * The real application for browser tests: database, Redis and API, started with Docker Compose.
@@ -123,6 +124,7 @@ export default async function start(): Promise<() => void> {
   if (!(keep && (await stillGood()))) {
     compose(["down", "--volumes"]);
     compose(["up", "--build", "--detach", "--wait", ...SERVICES]);
+    sampleData();
     await people();
   }
   return () => {

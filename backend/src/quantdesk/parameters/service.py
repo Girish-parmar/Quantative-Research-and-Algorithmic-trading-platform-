@@ -42,6 +42,11 @@ class ParameterService:
             raise ParameterError("This parameter set does not exist.", code=ErrorCode.INPUT_NOT_FOUND)
         return found
 
+    async def newest(self, strategy_version_id: UUID) -> list[ParameterSet]:
+        """The newest version of each set, by name."""
+        async with self._database.transaction() as session:
+            return await ParameterRepository(session).newest(strategy_version_id)
+
     async def versions(self, strategy_version_id: UUID, name: str) -> list[ParameterSet]:
         async with self._database.transaction() as session:
             return await ParameterRepository(session).versions(strategy_version_id, name)

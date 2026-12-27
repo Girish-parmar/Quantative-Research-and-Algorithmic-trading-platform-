@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from quantdesk.core.domain import Mode, Permission, Principal, requires
+from quantdesk.strategies.evaluator import OF_POSITION, OF_STRATEGY
 from quantdesk.strategies.lifecycle import State, StateChange
 from quantdesk.strategies.models import Deployment, Stage, Version
 from quantdesk.strategies.python_api import PythonStrategy
@@ -83,6 +84,15 @@ class CheckView(BaseModel):
     ok: bool = True
 
 
+class MeasuresView(BaseModel):
+    """What conditions can measure, apart from prices and indicators."""
+
+    general: list[str]
+    position: list[str]
+    """Only for an open position: exits and adjustments."""
+    strategy: list[str]
+
+
 def _view(item: Version) -> VersionView:
     return VersionView(
         id=item.id,
@@ -152,6 +162,16 @@ def strategies_router(service: StrategyService) -> APIRouter:
     @requires(Permission.VIEW)
     async def newest() -> list[VersionView]:
         return [_view(item) for item in await service.newest()]
+
+    @router.get("/measures")
+    @requires(Permission.VIEW)
+    async def measures() -> MeasuresView:
+        own = OF_POSITION | OF_STRATEGY
+        return MeasuresView(
+            general=sorted(service.compiler.measure_names - own),
+            position=sorted(OF_POSITION),
+            strategy=sorted(OF_STRATEGY),
+        )
 
     @router.get("/versions/{version_id}")
     @requires(Permission.VIEW)

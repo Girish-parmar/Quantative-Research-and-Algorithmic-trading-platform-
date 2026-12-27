@@ -374,3 +374,14 @@ async def test_the_routes_save_reopen_and_refuse(container: Container) -> None:
         assert (await client.post(states, json={"state": "retired", "reason": "old"})).status_code == 200
         assert [item["state"] for item in (await client.get(states)).json()] == ["draft", "retired"]
         assert (await client.get(f"{base}/versions/{uuid4()}")).status_code == 404
+
+
+async def test_the_route_names_what_a_condition_can_measure(container: Container) -> None:
+    trader = (await container.access.invite("Tess", Role.TRADER)).user_id
+    async with browser(create_app(container)) as client:
+        client.cookies.set("__Host-session", await sign_in(container, trader))
+        found = (await client.get("/api/v1/strategies/measures")).json()
+    assert {"model", "implied_volatility", "rotation"} <= set(found["general"])
+    assert found["position"] == ["days_held", "days_to_expiry", "position_loss_pct", "position_profit_pct"]
+    assert found["strategy"] == ["strategy_loss_pct", "strategy_profit_pct"]
+    assert not set(found["general"]) & {*found["position"], *found["strategy"]}

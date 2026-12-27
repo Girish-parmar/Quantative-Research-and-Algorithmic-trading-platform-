@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import DateTime, String, Text, UniqueConstraint, Uuid, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -70,3 +71,12 @@ class ParameterRepository:
         )
         rows = await self._session.scalars(query.order_by(ParameterSetRow.version.desc()))
         return [to_set(row) for row in rows]
+
+    async def newest(self, strategy_version_id: UUID) -> list[ParameterSet]:
+        query = (
+            select(ParameterSetRow)
+            .ext(distinct_on(ParameterSetRow.name))
+            .where(ParameterSetRow.strategy_version_id == strategy_version_id)
+            .order_by(ParameterSetRow.name, ParameterSetRow.version.desc())
+        )
+        return [to_set(row) for row in await self._session.scalars(query)]

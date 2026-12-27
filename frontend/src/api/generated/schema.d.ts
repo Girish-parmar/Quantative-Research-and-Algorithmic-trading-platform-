@@ -586,7 +586,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Versions */
+        /**
+         * Versions
+         * @description All versions of one set. Without a name: the newest version of each set.
+         */
         get: operations["versions_api_v1_parameters_sets_get"];
         put?: never;
         /** Save */
@@ -899,6 +902,23 @@ export interface paths {
         put?: never;
         /** Save Python */
         post: operations["save_python_api_v1_strategies_python_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/strategies/measures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Measures */
+        get: operations["measures_api_v1_strategies_measures_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3381,6 +3401,18 @@ export interface components {
             details: {
                 [key: string]: components["schemas"]["Detail"];
             };
+        };
+        /**
+         * MeasuresView
+         * @description What conditions can measure, apart from prices and indicators.
+         */
+        MeasuresView: {
+            /** General */
+            general: string[];
+            /** Position */
+            position: string[];
+            /** Strategy */
+            strategy: string[];
         };
         /** MethodLine */
         MethodLine: {
@@ -6799,7 +6831,7 @@ export interface operations {
         parameters: {
             query: {
                 strategy_version_id: string;
-                name: string;
+                name?: string | null;
             };
             header?: never;
             path?: never;
@@ -7505,6 +7537,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionView"];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
+    measures_api_v1_strategies_measures_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeasuresView"];
                 };
             };
             /** @description It failed */

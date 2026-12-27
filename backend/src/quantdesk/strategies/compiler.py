@@ -36,6 +36,10 @@ class Compiler:
         self._engine = ConditionEngine(indicators, OwnMeasures(measures))
         self._instruments = instruments
 
+    @property
+    def measure_names(self) -> frozenset[str]:
+        return self._engine.measure_names
+
     async def fix(self, document: Document, as_of: datetime) -> tuple[Document, tuple[UUID, ...]]:
         """Find the instruments, and write down the version of every indicator."""
         items = [await self._find(symbol, as_of) for symbol in document.universe]

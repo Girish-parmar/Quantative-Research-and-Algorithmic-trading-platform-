@@ -132,6 +132,7 @@ EXPECTED = {
     "POST /api/v1/strategies/check": P.RESEARCH,
     "POST /api/v1/strategies/python": P.MANAGE_SYSTEM,
     "GET /api/v1/strategies": P.VIEW,
+    "GET /api/v1/strategies/measures": P.VIEW,
     "GET /api/v1/strategies/versions/{version_id}": P.VIEW,
     "GET /api/v1/strategies/{strategy_id}/versions": P.VIEW,
     "GET /api/v1/strategies/versions/{version_id}/states": P.VIEW,
