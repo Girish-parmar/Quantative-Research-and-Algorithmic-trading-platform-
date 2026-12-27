@@ -126,6 +126,14 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-118 | 2026-12-27 | T052 | A strategy in Python is a function that says `entry` and `exit` for each bar. It is saved as custom code with these two outputs, and runs in the closed process of T040. Only the owner may save one. | The same barrier, the same test for looking ahead, and no way to place an order. |
 | D-119 | 2026-12-27 | T052 | A paused or retired version still closes and reduces its open positions. | A pause must not leave a position without its exit. |
 | D-120 | 2026-12-27 | T052 | An option is chosen by the nearest delta, then the days nearest to the middle of the range. It needs a bid above zero, an ask and a delta. Until a broker is connected (T064) no contract is chosen. | The design asks for a rule and not a fixed symbol. |
+| D-121 | 2026-12-27 | T053 | The profit of a sale uses the average cost, separately for each strategy version. | Simple, and it does not depend on which share is sold. It is not a tax report: US tax uses single lots. |
+| D-122 | 2026-12-27 | T053 | Amounts are rounded to ten decimals. Closing a position takes all of the cost that is left. The database also refuses a change whose two sides are not equal. | So nothing small stays behind, and a mistake in the code cannot save a wrong ledger. |
+| D-123 | 2026-12-27 | T053 | With an assignment or exercise the option closes at zero, so its premium is profit or loss at once, and the shares move at the strike price. | The total is right. A tax report may divide it differently. |
+| D-124 | 2026-12-27 | T053 | A contract that was changed by a split cannot be assigned by a formula. It needs a correction by the owner. | It delivers something unusual, and a guess would be wrong. |
+| D-125 | 2026-12-27 | T053 | The profit of a future goes into cash when it is closed. Until then it is open profit. | A broker pays it every day. The account value is the same, only the cash differs until the position is closed. T061 must allow for this when it compares cash. |
+| D-126 | 2026-12-27 | T053 | One price is missing: the account value is unknown. A price from a closed market is used, and its time is shown. | A part must never look like the whole. |
+| D-127 | 2026-12-27 | T053 | A broker fill that comes again with other numbers is an error and changes nothing. Missing fees are counted and shown until they are known. | Broker messages can repeat. Pausing the account and the critical alert follow in T061, which compares our records with the broker. |
+| D-128 | 2026-12-27 | T053 | Only paper accounts and US dollars. Both are refused otherwise. | Rule 1 and the present scope. |
 
 ## Library licences
 

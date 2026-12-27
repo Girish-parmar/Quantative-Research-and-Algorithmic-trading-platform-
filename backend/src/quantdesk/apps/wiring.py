@@ -1,6 +1,6 @@
 """The only place where adapters are chosen and connected."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -39,6 +39,7 @@ from quantdesk.indicators.service import IndicatorService
 from quantdesk.instruments.models import Kind
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
+from quantdesk.livedata.models import PriceStatus
 from quantdesk.livedata.ports import PriceSource
 from quantdesk.livedata.service import LiveDataService
 from quantdesk.market_events.models import EventKind
@@ -51,6 +52,8 @@ from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.parameters.service import ParameterService
+from quantdesk.portfolio.models import Mark
+from quantdesk.portfolio.service import PortfolioService
 from quantdesk.risk.repository import SavedDecisions
 from quantdesk.risk.service import RiskEngine, RiskService
 from quantdesk.scanner.conditions import MeasureValue, View
@@ -110,6 +113,7 @@ class Container:
     options_analytics: OptionsAnalyticsService
     scanner: ScannerService
     strategies: StrategyService
+    portfolio: PortfolioService
     notifications: NotificationService
     operations: OperationsService
 
@@ -388,6 +392,28 @@ class NoOptionQuotes:
         return ()
 
 
+class LiveMarks:
+    """Values what is held with the newest known price, also after the market has closed.
+
+    The time of the price is shown with it. Greeks of options join with the first broker (T064).
+    """
+
+    def __init__(self, livedata: LiveDataService) -> None:
+        self._livedata = livedata
+
+    async def marks(self, instrument_ids: Collection[UUID], as_of: datetime) -> Mapping[UUID, Mark]:
+        found = {}
+        for item in await self._livedata.prices():
+            price = item.price
+            if item.instrument_id not in instrument_ids or price is None:
+                continue
+            if item.status in {PriceStatus.BAD, PriceStatus.MISSING}:
+                continue
+            middle = (price.bid + price.ask) / 2 if price.bid and price.ask else price.last
+            found[item.instrument_id] = Mark(middle, price.priced_at)
+        return found
+
+
 class NoEvidence:
     """Until backtests and validation exist (T070, T071) nothing can show that a strategy was tested."""
 
@@ -434,6 +460,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
     minutes = RecentMinutes(alpaca, instruments, clock)
+    livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -458,7 +485,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         history=history,
         downloads=Downloads(database, clock, instruments, history, {"alpaca": alpaca}),
         max_price_age=max_price_age,
-        livedata=LiveDataService(database, clock, calendar, max_price_age, minutes),
+        livedata=livedata,
         costs=CostService.load(),
         slippage=SlippageService(database, instruments, settings.order_limits),
         price_source=None,
@@ -476,6 +503,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
             indicators,
             NoEvidence(),
         ),
+        portfolio=PortfolioService(database, clock, instruments, LiveMarks(livedata)),
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
