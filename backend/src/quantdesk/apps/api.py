@@ -31,6 +31,7 @@ from quantdesk.livedata.api import live_router
 from quantdesk.market_events.api import events_router
 from quantdesk.notifications.api import notifications_router
 from quantdesk.operations.api import operations_router
+from quantdesk.options_analytics.api import options_router
 from quantdesk.parameters.api import parameters_router
 from quantdesk.settings.api import settings_router
 from quantdesk.users.api import users_router
@@ -82,6 +83,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(parameters_router(container.parameters))
     app.include_router(indicators_router(container.indicators))
     app.include_router(volatility_router(container.volatility, container.clock))
+    app.include_router(options_router(container.options_analytics, container.clock))
     app.include_router(notifications_router(container.notifications))
     app.include_router(operations_router(container.operations))
     return app

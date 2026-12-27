@@ -86,6 +86,12 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-078 | 2026-12-27 | T042 | Raw prices are cut at each split, and averages begin again after it. | Prices before and after a split cannot be compared, and this way cut data and the full run agree. |
 | D-079 | 2026-12-27 | T042 | The feature pipeline learns only limits (0.5% at each end), averages and spreads *(my choice)*. Missing values stay missing. | More steps can be added when a model needs them (T080). |
 | D-080 | 2026-12-27 | T042 | The leak finder builds the table again at 20 earlier moments. It also warns when a feature follows the next price change with a rank correlation above 0.5 *(my choice)*. | The first check finds values that change later. The second finds data that already held the answer when it arrived. Neither is a proof. |
+| D-081 | 2026-12-27 | T043 | Build-up uses the total open interest over all expiries, and the price change of the underlying for calls and for puts. So +1 always means a view that the underlying rises. | A roll cannot count as new, and one meaning for all signals is needed to combine them. |
+| D-082 | 2026-12-27 | T043 | The day is not clean if over 10% of the open interest has no number, or had no good quote the day before *(my choice)*. | Some far contracts never have a good quote. Without a limit, every day would fail. |
+| D-083 | 2026-12-27 | T043 | Put-call ratios have no signal of their own. The person chooses "follow" or "fade" as a separate trial. | The specification does not assume a direction. |
+| D-084 | 2026-12-27 | T043 | A roll means that the whole side of the next expiry grew by at least 80% of the lost amount. The nearest expiry with over two trading days left is watched *(my choice)*. | The specification says "the same amount" without a limit. |
+| D-085 | 2026-12-27 | T043 | Open interest is for options only. The service and the database both refuse a value that says it was known on its own day. | Prices of futures are refused until their trading hours are set up (U-014). |
+| D-086 | 2026-12-27 | T043 | How closely measures move together is shown for the three ratios. | Build-up and unwinding histories come with the backtests, where every past day is worked out (T070). |
 
 ## Library licences
 

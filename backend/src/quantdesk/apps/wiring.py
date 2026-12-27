@@ -43,6 +43,7 @@ from quantdesk.notifications.channels import build_channels
 from quantdesk.notifications.service import NotificationService, Recipients
 from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
+from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
 from quantdesk.slippage.service import SlippageService
@@ -83,6 +84,7 @@ class Container:
     indicators: IndicatorService
     volatility: VolatilityService
     features: FeatureService
+    options_analytics: OptionsAnalyticsService
     notifications: NotificationService
     operations: OperationsService
 
@@ -194,9 +196,8 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     store = HistoryStore(settings.history.directory)
     history = HistoryService(database, clock, instruments, calendar, store)
     market_events = MarketEventService(database, clock, instruments)
-    volatility = VolatilityService(
-        database, clock, calendar, instruments, history, KnownEvents(market_events, instruments)
-    )
+    company_events = KnownEvents(market_events, instruments)
+    volatility = VolatilityService(database, clock, calendar, instruments, history, company_events)
     indicators = IndicatorService(database, clock, Sandbox())
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
@@ -229,6 +230,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         parameters=ParameterService(database, clock),
         volatility=volatility,
         indicators=indicators,
+        options_analytics=OptionsAnalyticsService(
+            database, clock, calendar, instruments, history, volatility, company_events
+        ),
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
