@@ -1,6 +1,7 @@
-"""Routes for open interest and what it shows."""
+"""Routes for open interest, seasonality and rotation."""
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
@@ -11,7 +12,10 @@ from quantdesk.core.clock import Clock
 from quantdesk.core.domain import Permission, requires
 from quantdesk.history.models import Adjustment
 from quantdesk.options_analytics.models import ContractDay, OpenInterestDay
-from quantdesk.options_analytics.service import OptionsAnalyticsService
+from quantdesk.options_analytics.rotation import Zone
+from quantdesk.options_analytics.seasonality import Kind as SeasonKind
+from quantdesk.options_analytics.seasonality import Pattern, Summary
+from quantdesk.options_analytics.service import START_AMOUNT, OptionsAnalyticsService
 from quantdesk.volatility.models import Detail, Measure, Quality
 
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -71,6 +75,76 @@ class OptionsView(BaseModel):
     """How closely the ratios move together. They share open interest, so they are not separate proof."""
 
 
+class SummaryView(BaseModel):
+    average: float | None
+    median: float | None
+    win_rate: float | None
+    count: int
+    low: float | None
+    high: float | None
+
+
+class PatternView(BaseModel):
+    kind: SeasonKind
+    label: str
+    whole: SummaryView
+    first_half: SummaryView
+    second_half: SummaryView
+    chance: float | None
+    tested_together: int
+    passed: bool
+    signal: float | None
+    reason: str
+
+
+class SeasonalityView(BaseModel):
+    instrument_id: UUID
+    research_only: bool = True
+    next_day: date
+    first_day: date | None
+    today: MeasureView
+    patterns: list[PatternView]
+
+
+class PointView(BaseModel):
+    day: date
+    ratio: float
+    momentum: float
+    zone: Zone
+
+
+class PastView(BaseModel):
+    """Before costs. The past does not promise the future."""
+
+    asset: SummaryView
+    benchmark: SummaryView
+    difference: SummaryView
+
+
+class RotationView(BaseModel):
+    instrument_id: UUID
+    benchmark_id: UUID
+    research_only: bool = True
+    measure: MeasureView
+    trail: list[PointView]
+    past: PastView | None
+
+
+def _summary(item: Summary) -> SummaryView:
+    return SummaryView(**{name: getattr(item, name) for name in SummaryView.model_fields})
+
+
+def _pattern(item: Pattern) -> PatternView:
+    parts = ("whole", "first_half", "second_half")
+    plain = {name: getattr(item, name) for name in PatternView.model_fields if name not in parts}
+    return PatternView(
+        **plain,
+        whole=_summary(item.whole),
+        first_half=_summary(item.first_half),
+        second_half=_summary(item.second_half),
+    )
+
+
 def _view(item: Measure) -> MeasureView:
     fields = {name: getattr(item, name) for name in MeasureView.model_fields if name != "details"}
     return MeasureView(**fields, details=dict(item.details))
@@ -106,6 +180,53 @@ def options_router(service: OptionsAnalyticsService, clock: Clock) -> APIRouter:
             trigger=_view(found.trigger),
             combined=_view(found.combined),
             overlap=dict(found.overlap),
+        )
+
+    @router.get("/{instrument_id}/seasonality")
+    @requires(Permission.VIEW)
+    async def seasonality(
+        instrument_id: UUID,
+        source: str,
+        adjustment: Adjustment = Adjustment.RAW,
+        as_of: AwareDatetime | None = None,
+    ) -> SeasonalityView:
+        found = await service.seasonality(instrument_id, source, adjustment, as_of=as_of or clock.now())
+        return SeasonalityView(
+            instrument_id=found.instrument_id,
+            next_day=found.next_day,
+            first_day=found.first_day,
+            today=_view(found.today),
+            patterns=[_pattern(item) for item in found.patterns],
+        )
+
+    @router.get("/{instrument_id}/rotation")
+    @requires(Permission.VIEW)
+    async def rotation(
+        instrument_id: UUID,
+        benchmark_id: UUID,
+        source: str,
+        adjustment: Adjustment = Adjustment.RAW,
+        amount: Decimal = START_AMOUNT,
+        as_of: AwareDatetime | None = None,
+    ) -> RotationView:
+        found = await service.rotation(
+            instrument_id, benchmark_id, source, adjustment, as_of=as_of or clock.now(), amount=amount
+        )
+        past = found.past
+        return RotationView(
+            instrument_id=found.instrument_id,
+            benchmark_id=found.benchmark_id,
+            measure=_view(found.measure),
+            trail=[
+                PointView(day=p.day, ratio=p.ratio, momentum=p.momentum, zone=p.zone) for p in found.trail
+            ],
+            past=None
+            if past is None
+            else PastView(
+                asset=_summary(past.asset),
+                benchmark=_summary(past.benchmark),
+                difference=_summary(past.difference),
+            ),
         )
 
     return router

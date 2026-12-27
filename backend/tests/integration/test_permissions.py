@@ -66,6 +66,8 @@ EXPECTED = {
     "GET /api/v1/analytics/volatility/{instrument_id}": P.VIEW,
     "POST /api/v1/analytics/options/open-interest": P.RESEARCH,
     "GET /api/v1/analytics/options/{instrument_id}": P.VIEW,
+    "GET /api/v1/analytics/options/{instrument_id}/seasonality": P.VIEW,
+    "GET /api/v1/analytics/options/{instrument_id}/rotation": P.VIEW,
     "GET /api/v1/notifications": P.SIGNED_IN,
     "GET /api/v1/operations/health": P.MANAGE_SYSTEM,
     "GET /api/v1/operations/errors": P.MANAGE_SYSTEM,

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -16,9 +17,9 @@ from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
-from quantdesk.core.config import RedisSettings, Settings
+from quantdesk.core.config import OrderLimits, RedisSettings, Settings
 from quantdesk.core.database import Database
-from quantdesk.core.domain import Bar, Timeframe, TradingCalendar
+from quantdesk.core.domain import Bar, Side, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
@@ -46,6 +47,9 @@ from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
+from quantdesk.slippage.errors import IlliquidError
+from quantdesk.slippage.liquidity import Limits, check_liquidity
+from quantdesk.slippage.models import Market
 from quantdesk.slippage.service import SlippageService
 from quantdesk.users.service import UserService
 from quantdesk.volatility.service import VolatilityService
@@ -180,6 +184,26 @@ class KnownEvents:
         return any(start < moment <= end for moment in dates) if dates else None
 
 
+class EntrySize:
+    """Lets the analytics ask the owner's liquidity rules.
+
+    Daily prices have no bid and ask, so the close stands for both. The order check looks at the real quote.
+    """
+
+    def __init__(self, limits: OrderLimits) -> None:
+        self._limits = Limits(limits.max_share_of_daily_volume, limits.max_option_spread)
+
+    def refusal(
+        self, kind: Kind, amount: Decimal, price: Decimal, daily_volume: Decimal, daily_volatility: Decimal
+    ) -> str | None:
+        try:
+            market = Market(price, price, daily_volume, daily_volatility)
+            check_liquidity(kind, Side.BUY, amount / price, market, self._limits)
+        except IlliquidError as error:
+            return str(error)
+        return None
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -231,7 +255,15 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         volatility=volatility,
         indicators=indicators,
         options_analytics=OptionsAnalyticsService(
-            database, clock, calendar, instruments, history, volatility, company_events
+            database,
+            clock,
+            calendar,
+            instruments,
+            history,
+            volatility,
+            company_events,
+            market_events,
+            EntrySize(settings.order_limits),
         ),
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,

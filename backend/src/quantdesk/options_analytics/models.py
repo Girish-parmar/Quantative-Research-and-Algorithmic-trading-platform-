@@ -9,6 +9,8 @@ from uuid import UUID
 
 from quantdesk.instruments.models import Right
 from quantdesk.options_analytics.errors import AnalyticsError
+from quantdesk.options_analytics.rotation import PastCases, Zone
+from quantdesk.options_analytics.seasonality import Pattern
 from quantdesk.volatility.models import Measure
 
 
@@ -136,3 +138,31 @@ class OptionsReport:
     def measures(self) -> tuple[Measure, ...]:
         ratios = (self.ratio_interest, self.ratio_volume, self.ratio_modified)
         return self.calls, self.puts, *ratios, self.trigger, self.combined
+
+
+@dataclass(frozen=True, slots=True)
+class SeasonalityReport:
+    instrument_id: UUID
+    next_day: date
+    """The trading day that `today` is about."""
+    first_day: date | None
+    today: Measure
+    patterns: tuple[Pattern, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RotationPoint:
+    day: date
+    ratio: float
+    momentum: float
+    zone: Zone
+
+
+@dataclass(frozen=True, slots=True)
+class RotationReport:
+    instrument_id: UUID
+    benchmark_id: UUID
+    measure: Measure
+    trail: tuple[RotationPoint, ...] = ()
+    """The last closes, the newest last."""
+    past: PastCases | None = None
