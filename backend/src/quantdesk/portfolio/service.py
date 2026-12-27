@@ -242,12 +242,15 @@ class PortfolioService:
         marks = await self._marks.marks(ids, now) if ids else {}
         return valued(account_id, now, lots, totals, {item.id: item for item in found}, marks, missing)
 
-    async def save_value(self, account_id: UUID) -> SavedValue:
-        """For the history of returns. An account with an unknown price is not saved."""
+    async def save_value(self, account_id: UUID, at: datetime | None = None) -> SavedValue:
+        """For the history of returns. An account with an unknown price is not saved.
+
+        `at` is the close of the day that this value belongs to.
+        """
         value = await self.value(account_id)
         if value.equity is None:
             raise PortfolioError("A price is missing, so the value of the account is not known.")
-        saved = SavedValue(account_id, value.as_of, value.equity, value.cash, value.deposits)
+        saved = SavedValue(account_id, at or value.as_of, value.equity, value.cash, value.deposits)
         async with self._database.transaction() as session:
             await PortfolioRepository(session).add_value(saved)
         return saved

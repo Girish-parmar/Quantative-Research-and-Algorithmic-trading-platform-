@@ -52,6 +52,7 @@ from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.parameters.service import ParameterService
+from quantdesk.performance.service import PerformanceService
 from quantdesk.portfolio.models import Mark
 from quantdesk.portfolio.service import PortfolioService
 from quantdesk.risk.repository import SavedDecisions
@@ -114,6 +115,7 @@ class Container:
     scanner: ScannerService
     strategies: StrategyService
     portfolio: PortfolioService
+    performance: PerformanceService
     notifications: NotificationService
     operations: OperationsService
 
@@ -414,6 +416,17 @@ class LiveMarks:
         return found
 
 
+class MinutePrices:
+    """The saved minute bars of watched instruments, to find the best and worst moment of a trade."""
+
+    def __init__(self, livedata: LiveDataService, clock: Clock) -> None:
+        self._livedata = livedata
+        self._clock = clock
+
+    async def bars(self, instrument_id: UUID, start: datetime, end: datetime) -> Sequence[Bar]:
+        return await self._livedata.bars(instrument_id, Timeframe.M1, start, end, as_of=self._clock.now())
+
+
 class NoEvidence:
     """Until backtests and validation exist (T070, T071) nothing can show that a strategy was tested."""
 
@@ -461,6 +474,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
     minutes = RecentMinutes(alpaca, instruments, clock)
     livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
+    portfolio = PortfolioService(database, clock, instruments, LiveMarks(livedata))
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -503,7 +517,10 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
             indicators,
             NoEvidence(),
         ),
-        portfolio=PortfolioService(database, clock, instruments, LiveMarks(livedata)),
+        portfolio=portfolio,
+        performance=PerformanceService(
+            database, clock, calendar, portfolio, instruments, MinutePrices(livedata, clock)
+        ),
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),

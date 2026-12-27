@@ -78,6 +78,8 @@ EXPECTED = {
     "GET /api/v1/portfolio/{account_id}/ledger": P.VIEW,
     "POST /api/v1/portfolio/{account_id}/deposits": P.TRADE,
     "POST /api/v1/portfolio/{account_id}/corrections": P.MANAGE_BROKERS,
+    "GET /api/v1/performance/{account_id}": P.VIEW,
+    "GET /api/v1/performance/{account_id}/trades": P.VIEW,
     "POST /api/v1/strategies": P.RESEARCH,
     "POST /api/v1/strategies/check": P.RESEARCH,
     "POST /api/v1/strategies/python": P.MANAGE_SYSTEM,

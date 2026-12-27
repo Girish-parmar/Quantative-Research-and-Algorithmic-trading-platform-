@@ -1,90 +1,19 @@
 """The ledger against numbers worked out by hand, and many random histories that must balance."""
 
-from datetime import UTC, date, datetime
 from decimal import Decimal as D
-from itertools import count
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from ledger_samples import ACME, CALL, FUTURE, NOW, PUT, Account, details, option, share
 
 from quantdesk.core.domain import Fill, Side
-from quantdesk.instruments.models import Instrument, OptionName, Right
-from quantdesk.instruments.models import Kind as InstrumentKind
+from quantdesk.instruments.models import Instrument, Right
 from quantdesk.portfolio import ledger
 from quantdesk.portfolio.errors import LedgerMismatchError, PortfolioError
-from quantdesk.portfolio.models import Book, Details, Entry, Holder, Kind, Lot, Transaction
-
-NOW = datetime(2026, 3, 2, 15, tzinfo=UTC)
-START = datetime(2020, 1, 1, tzinfo=UTC)
-EXPIRY = date(2026, 3, 20)
-NUMBERS = count()
-
-
-def share(symbol: str = "ACME") -> Instrument:
-    return Instrument(uuid4(), InstrumentKind.SHARE, symbol, "NYSE", "USD", D(1), D("0.01"), START)
-
-
-def option(right: Right, strike: int, under: Instrument, **changes: Any) -> Instrument:
-    name = OptionName("ACME", EXPIRY, right, D(strike))
-    values: dict[str, Any] = {
-        "id": uuid4(), "kind": InstrumentKind.OPTION, "symbol": name.compact, "exchange": "OPRA",
-        "currency": "USD", "multiplier": D(100), "tick_size": D("0.01"), "valid_from": START,
-        "underlying_id": under.id, "expiry": EXPIRY, "strike": D(strike), "right": right,
-    }  # fmt: skip
-    return Instrument(**(values | changes))
-
-
-ACME = share()
-FUTURE = Instrument(
-    uuid4(), InstrumentKind.FUTURE, "/ESH6", "CME", "USD", D(50), D("0.25"), START, expiry=EXPIRY
-)
-PUT, CALL = option(Right.PUT, 50, ACME), option(Right.CALL, 50, ACME)
-
-
-def details(strategy: UUID | None = None, **changes: Any) -> Details:
-    return Details(NOW, f"r{next(NUMBERS)}", "t", strategy, **changes)
-
-
-class Account:
-    """Applies changes one after the other."""
-
-    def __init__(self) -> None:
-        self.history: list[Transaction] = []
-        self.lots: dict[Holder, Lot] = {}
-
-    def add(self, transaction: Transaction) -> Transaction:
-        self.history.append(transaction)
-        self.lots = ledger.after(self.lots, [transaction])
-        return transaction
-
-    def trade(
-        self, item: Instrument, quantity: int | str, price: str, fees: str | None = "0",
-        strategy: UUID | None = None,
-    ) -> Transaction:  # fmt: skip
-        size = D(quantity)
-        side = Side.BUY if size > 0 else Side.SELL
-        done = Fill(
-            uuid4().hex, "o", item.id, side, abs(size), D(price), None if fees is None else D(fees), NOW
-        )
-        return self.add(ledger.fill(item, done, self.lots, details(strategy)))
-
-    def total(self, book: Book) -> Any:
-        return sum((item.total(book) for item in self.history), D(0))
-
-    @property
-    def cash(self) -> Any:
-        return self.total(Book.CASH)
-
-    @property
-    def profit(self) -> Any:
-        return -self.total(Book.TRADING_PROFIT)
-
-    def lot(self, item: Instrument, strategy: UUID | None = None) -> Any:
-        found = self.lots.get(Holder(item.id, strategy), Lot())
-        return found.quantity, found.cost
+from quantdesk.portfolio.models import Book, Entry, Holder, Kind, Transaction
 
 
 def numbers(*values: int | str) -> tuple[D, ...]:

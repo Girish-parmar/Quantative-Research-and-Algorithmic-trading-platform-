@@ -134,6 +134,14 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-126 | 2026-12-27 | T053 | One price is missing: the account value is unknown. A price from a closed market is used, and its time is shown. | A part must never look like the whole. |
 | D-127 | 2026-12-27 | T053 | A broker fill that comes again with other numbers is an error and changes nothing. Missing fees are counted and shown until they are known. | Broker messages can repeat. Pausing the account and the critical alert follow in T061, which compares our records with the broker. |
 | D-128 | 2026-12-27 | T053 | Only paper accounts and US dollars. Both are refused otherwise. | Rule 1 and the present scope. |
+| D-129 | 2026-12-27 | T055 | A trade goes from the first fill of a strategy step until nothing is held. Adjustments and assignments belong to it. Its result is the money it brought minus the money it took. | So a repaired trade counts once and not three times, and all trades together are exactly the profit of the account. |
+| D-130 | 2026-12-27 | T055 | A deposit counts from the start of the day, a withdrawal leaves at its end. Neither is a profit. | A usual rule for returns with one value a day. |
+| D-131 | 2026-12-27 | T055 | Evidence is "weak" with fewer than 30 closed trades or a t-value under 2 (both from `gates.toml`), and for returns with fewer than 252 days or a Sharpe range that contains zero. The best label is "enough for tests". | The numbers alone never prove a strategy. T071 decides. |
+| D-132 | 2026-12-27 | T055 | No yearly return under 126 days and no value at risk under 100 days (*my choice*). | A few days would give absurd numbers. |
+| D-133 | 2026-12-27 | T055 | The range of the Sharpe ratio uses the formula of Lo (2002) for independent days. The risk-free rate is 0 unless another is asked for, and it is shown. | T071 adds the deflated Sharpe ratio and a bootstrap for days that depend on each other. |
+| D-134 | 2026-12-27 | T055 | The account is valued once for each trading day, from 15 minutes after the close until the next open. A missed day is not filled in later. | A value that was not seen is not invented. |
+| D-135 | 2026-12-27 | T055 | The best and worst moment come from saved minute bars. With several legs only closing prices are used. | The highs of two legs were not at the same moment. |
+| D-136 | 2026-12-27 | T055 | The split by Greek is ready as a calculation, but the screens cannot show it until a broker gives option prices (T064). | Without Greeks of real positions there is nothing to split. |
 
 ## Library licences
 
