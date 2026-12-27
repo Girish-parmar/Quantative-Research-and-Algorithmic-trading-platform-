@@ -17,8 +17,10 @@ from sqlalchemy import (
     Numeric,
     String,
     Uuid,
+    cast,
     func,
     select,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,10 +30,11 @@ from quantdesk.core.database import Base, Database
 from quantdesk.core.domain import Fill, OrderIntent, OrderState, Purpose, Side
 from quantdesk.orders.errors import OrderStateError, RecordsDifferError
 from quantdesk.orders.lifecycle import FINAL
-from quantdesk.orders.models import Check, Finding, Message, OrderEvent, SavedOrder, Seen
+from quantdesk.orders.models import Check, Finding, Message, OrderEvent, Part, SavedOrder, Seen
 from quantdesk.orders.ports import Edit
 
 _SEEN = TypeAdapter(Seen)
+_PART = TypeAdapter(Part)
 _INTENT = TypeAdapter(OrderIntent)
 _FINDINGS = TypeAdapter(tuple[Finding, ...])
 _TIME = DateTime(timezone=True)
@@ -43,6 +46,7 @@ class OrderRow(Base):
         CheckConstraint("mode = 'paper'", name="only_paper"),
         Index("ix_orders_account_state", "account_id", "state"),
         Index("ix_orders_account_sent_at", "account_id", "sent_at"),
+        Index("ix_orders_entry_id", "entry_id"),
     )
 
     client_order_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -67,6 +71,7 @@ class OrderRow(Base):
     cancel_told_at: Mapped[datetime | None] = mapped_column(_TIME)
     approved_by: Mapped[UUID | None] = mapped_column(Uuid)
     seen: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    part: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class OrderEventRow(Base):
@@ -131,6 +136,7 @@ def _values(order: SavedOrder) -> dict[str, object]:
         "cancel_told_at": order.cancel_told_at,
         "approved_by": order.approved_by,
         "seen": order.seen and _SEEN.dump_python(order.seen, mode="json"),
+        "part": order.part and _PART.dump_python(order.part, mode="json"),
     }
 
 
@@ -152,6 +158,7 @@ def _order(row: OrderRow) -> SavedOrder:
         cancel_told_at=row.cancel_told_at,
         approved_by=row.approved_by,
         seen=_SEEN.validate_python(row.seen) if row.seen else None,
+        part=_PART.validate_python(row.part) if row.part else None,
     )
 
 
@@ -328,13 +335,28 @@ class SavedOrders:
     async def sent_since(self, account_id: UUID, since: datetime) -> int:
         return await self._count(OrderRow.account_id == account_id, OrderRow.sent_at >= since)
 
-    async def entries_since(self, account_id: UUID, strategy_version_id: UUID, since: datetime) -> int:
-        return await self._count(
+    async def entries_since(
+        self, account_id: UUID, strategy_version_id: UUID, since: datetime, besides: UUID | None = None
+    ) -> int:
+        entry = func.coalesce(cast(OrderRow.entry_id, String), OrderRow.client_order_id)
+        query = select(func.count(entry.distinct())).where(
             OrderRow.account_id == account_id,
             OrderRow.strategy_version_id == strategy_version_id,
             OrderRow.purpose == Purpose.ENTRY,
             OrderRow.sent_at >= since,
+            OrderRow.entry_id.is_distinct_from(besides) if besides else true(),
         )
+        async with self._database.transaction() as session:
+            return await session.scalar(query) or 0
+
+    async def of_entry(self, account_id: UUID, entry_id: UUID) -> list[SavedOrder]:
+        query = (
+            select(OrderRow)
+            .where(OrderRow.account_id == account_id, OrderRow.entry_id == entry_id)
+            .order_by(OrderRow.created_at, OrderRow.client_order_id)
+        )
+        async with self._database.transaction() as session:
+            return [_order(row) for row in await session.scalars(query)]
 
     async def _count(self, *conditions: object) -> int:
         query = select(func.count()).select_from(OrderRow).where(*conditions)  # type: ignore[arg-type]
@@ -466,15 +488,21 @@ class OrdersInMemory:
     async def sent_since(self, account_id: UUID, since: datetime) -> int:
         return sum(1 for order in self._of(account_id) if order.sent_at and order.sent_at >= since)
 
-    async def entries_since(self, account_id: UUID, strategy_version_id: UUID, since: datetime) -> int:
-        return sum(
-            1
+    async def entries_since(
+        self, account_id: UUID, strategy_version_id: UUID, since: datetime, besides: UUID | None = None
+    ) -> int:
+        found = {
+            order.entry_id or order.id
             for order in self._of(account_id)
             if order.sent_at
             and order.sent_at >= since
             and order.intent.purpose == Purpose.ENTRY
             and order.intent.strategy_version_id == strategy_version_id
-        )
+        }
+        return len(found - {besides})
+
+    async def of_entry(self, account_id: UUID, entry_id: UUID) -> list[SavedOrder]:
+        return [order for order in self._of(account_id) if order.entry_id == entry_id]
 
     async def unsettled(self, account_id: UUID, since: datetime) -> frozenset[str]:
         orders = [

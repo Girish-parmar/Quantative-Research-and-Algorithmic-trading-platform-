@@ -14,6 +14,7 @@ from quantdesk.brokers.models import BrokerUpdate
 from quantdesk.brokers.ports import BrokerPort
 from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.domain import Fill, Leg, Mode, OrderIntent, Purpose, Quote, Side
+from quantdesk.execution.models import Span
 from quantdesk.instruments.models import Instrument
 from quantdesk.market_events.models import MarketEvent
 from quantdesk.orders.models import Check, SavedOrder
@@ -159,6 +160,7 @@ class Market:
         self.prices = {ACME.id: "100", OTHER.id: "50"}
         self.priced_at: datetime | None = None
         """None means that every price is fresh."""
+        self.volumes: list[Span] = []
 
     async def facts(self, instrument_ids: Collection[UUID], as_of: datetime) -> Mapping[UUID, Facts]:
         now = self.priced_at or self.clock.now()
@@ -170,6 +172,9 @@ class Market:
 
     async def daily_volatility(self, instrument_id: UUID, as_of: datetime) -> D | None:
         return D("0.02")
+
+    async def usual_volume(self, instrument_id: UUID, as_of: datetime) -> Sequence[Span]:
+        return self.volumes
 
     async def fees_per_unit(self, intent: OrderIntent, as_of: datetime) -> D | None:
         return D(0)

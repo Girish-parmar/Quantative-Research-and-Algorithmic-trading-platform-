@@ -34,7 +34,13 @@ class OrderStore(Protocol):
     async def fills(self, client_order_id: str) -> list[Fill]: ...
     async def story(self, client_order_id: str) -> list[OrderEvent]: ...
     async def sent_since(self, account_id: UUID, since: datetime) -> int: ...
-    async def entries_since(self, account_id: UUID, strategy_version_id: UUID, since: datetime) -> int: ...
+    async def entries_since(
+        self, account_id: UUID, strategy_version_id: UUID, since: datetime, besides: UUID | None = None
+    ) -> int:
+        """Entries, not orders: one entry may need several. `besides` is an entry that does not count."""
+
+    async def of_entry(self, account_id: UUID, entry_id: UUID) -> list[SavedOrder]:
+        """Every order that belongs to one position, the oldest first."""
 
     async def unsettled(self, account_id: UUID, since: datetime) -> frozenset[str]:
         """Orders that traded more than the ledger knows, among those that changed since then."""

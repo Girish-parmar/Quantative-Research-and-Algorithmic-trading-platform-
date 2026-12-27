@@ -26,11 +26,12 @@ from quantdesk.history.models import Adjustment, Incoming, RawBar, Series
 from quantdesk.livedata.models import LivePrice
 from quantdesk.livedata.repository import LiveRepository
 from quantdesk.orders.errors import OrderStateError, RecordsDifferError
-from quantdesk.orders.models import Check, Finding, Message, Problem, SavedOrder
+from quantdesk.orders.models import Check, Finding, Message, Part, Problem, SavedOrder
 from quantdesk.orders.repository import SavedOrders
 from quantdesk.portfolio.models import Details
 
 OWNER, STRATEGY = uuid4(), uuid4()
+HALF = timedelta(minutes=30)
 
 
 @pytest.fixture
@@ -275,3 +276,56 @@ async def test_routes(trading: Trading) -> None:
     for missing in ("cancel", "approve", "decline"):
         assert (await trader.post(f"/api/v1/orders/qd-none/{missing}")).status_code == 404
     await trader.aclose()
+
+
+async def test_an_entry_in_parts_is_saved_whole(trading: Trading, settings: Settings) -> None:
+    """Another process must know after a restart how much was wanted, and until when."""
+    orders, account, clock = trading.orders, trading.account, trading.container.clock
+    assert isinstance(clock, SimulatedClock)
+    await orders.reconcile(account)
+    now = clock.now()
+    part = Part(uuid4(), 1, 5, D("101"), now, now + timedelta(minutes=30), 60)
+    first = await orders.place(replace(trading.wish(3), intent_id=part.of), entry_id=part.of, part=part)
+    assert first.state is S.ACCEPTED, first.reason
+    await trading.price("100")
+    await trading.hear()
+    clock.advance(timedelta(seconds=10))
+    await trading.price("100")
+    second = replace(part, number=2)
+    with pytest.raises(OrderStateError, match="more than the whole"):
+        await orders.place(trading.wish(3), entry_id=part.of, part=second)
+    again = build_container(settings, clock)
+    try:
+        store = SavedOrders(again.database)
+        (saved,) = await store.of_entry(account, part.of)
+        assert (saved.part, saved.units_done) == (part, 3)
+        await again.portfolio.save_value(account)
+        rest = await orders.place(trading.wish(2), entry_id=part.of, part=second)
+        assert rest.state is S.ACCEPTED, rest.reason
+        assert [order.part for order in await store.of_entry(account, part.of)] == [part, second]
+        assert await store.entries_since(account, STRATEGY, now) == 1
+        assert await store.entries_since(account, STRATEGY, now, part.of) == 0
+        assert await store.entries_since(account, STRATEGY, now, uuid4()) == 1
+        assert await store.of_entry(uuid4(), part.of) == []
+    finally:
+        await again.close()
+
+
+async def test_the_usual_volume_comes_from_saved_bars(trading: Trading) -> None:
+    market, now = trading.container.engine._parts.market, trading.container.clock.now()
+    assert await market.usual_volume(trading.item, now) == []
+    calendar, price = trading.container.calendar, D(100)
+    days = calendar.sessions(now - timedelta(days=12), now)
+    bars = tuple(
+        RawBar(d.opens + n * HALF, d.opens + (n + 1) * HALF, price, price, price, price, D(1000 * (n + 1)))
+        for d in days
+        for n in range((d.closes - d.opens) // HALF)
+        if d.opens + (n + 1) * HALF <= now
+    )
+    series = Series(trading.item, Timeframe.M30, "sample", Adjustment.RAW)
+    incoming = Incoming(series, days[0].opens, bars[-1].end, bars, ((b"x", "csv"),))
+    await trading.container.history.save(incoming, by=OWNER, accept_reason="made up")
+    found = await market.usual_volume(trading.item, now)
+    assert {span.start.date() for span in found} == {d.opens.date() for d in days if d.closes < now}
+    assert found[1].volume == 2000
+    assert (found[1].start, found[1].end) == (days[0].opens + HALF, days[0].opens + 2 * HALF)

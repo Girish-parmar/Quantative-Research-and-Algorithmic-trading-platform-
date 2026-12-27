@@ -226,7 +226,7 @@ class OrderValueRule(Fitting):
         self._limits = limits
 
     def fits(self, case: Case, units: int) -> bool:
-        return case.value(units) <= self._limits.max_order_value * case.equity
+        return case.value(units) * case.snapshot.whole <= self._limits.max_order_value * case.equity
 
 
 class LossPerTradeRule(Fitting):
@@ -238,7 +238,9 @@ class LossPerTradeRule(Fitting):
 
     def fits(self, case: Case, units: int) -> bool:
         loss = case.loss(units)
-        return loss is not None and loss <= self._limits.max_loss_per_trade * case.equity
+        return (
+            loss is not None and loss * case.snapshot.whole <= self._limits.max_loss_per_trade * case.equity
+        )
 
 
 class VolumeRule(Fitting):
@@ -261,4 +263,7 @@ class VolumeRule(Fitting):
             for other in order.legs
             if other.instrument_id == leg.instrument_id
         ]
-        return leg.quantity + sum(working, ZERO) <= self._limits.max_share_of_daily_volume * volume
+        return (
+            leg.quantity * case.snapshot.whole + sum(working, ZERO)
+            <= self._limits.max_share_of_daily_volume * volume
+        )

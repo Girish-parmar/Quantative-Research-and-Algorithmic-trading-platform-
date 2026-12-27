@@ -54,9 +54,10 @@ from quantdesk.costs.service import CostService
 from quantdesk.emergency.repository import Files
 from quantdesk.emergency.service import EmergencyService
 from quantdesk.execution.engine import Engine, EngineParts
-from quantdesk.execution.models import Held, Trades
+from quantdesk.execution.models import Held, Span, Trades
 from quantdesk.execution.service import OrderPlanner
 from quantdesk.features.service import FeatureService
+from quantdesk.history.errors import NoHistoryError
 from quantdesk.history.models import Adjustment, Columns
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory
@@ -118,6 +119,8 @@ from quantdesk.volatility.service import VolatilityService
 
 _LOGGER = logging.getLogger(__name__)
 _REDIS_SECONDS = 5
+_VOLUME_DAYS = timedelta(days=30)
+_SHORT_BARS = frozenset({Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30})
 _PRICE_SEAT, _HISTORY_SEAT = 13, 14
 """Our numbers at IB Gateway, see `Program`."""
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -605,6 +608,30 @@ class DailyFacts:
         self._bars = bars
         self._history = history
         self._known: dict[tuple[UUID, date], Daily] = {}
+        self._spans: dict[tuple[UUID, date], list[Span]] = {}
+
+    async def spans(self, instrument_id: UUID, as_of: datetime) -> list[Span]:
+        """The volume of the days before this one, in the shortest bars that are saved."""
+        midnight = datetime.combine(as_of.astimezone(_NEW_YORK), time(), _NEW_YORK)
+        key = (instrument_id, midnight.date())
+        if not self._spans.get(key):
+            self._spans[key] = await self._volumes(instrument_id, midnight)
+        return self._spans[key]
+
+    async def _volumes(self, instrument_id: UUID, midnight: datetime) -> list[Span]:
+        batches = [
+            batch
+            for batch in await self._history.batches(instrument_id)
+            if batch.accepted and batch.series.timeframe in _SHORT_BARS
+        ]
+        if not batches:
+            return []
+        series = max(batches, key=lambda batch: (batch.created_at, str(batch.id))).series
+        try:
+            found = await self._history.bars(series, midnight - _VOLUME_DAYS, midnight, as_of=midnight)
+        except NoHistoryError:
+            return []
+        return [Span(bar.start, bar.end, bar.volume) for bar in found.bars]
 
     async def of(self, instrument_id: UUID, as_of: datetime) -> Daily:
         """What was found is kept for the day, because it is asked for at every price."""
@@ -712,6 +739,9 @@ class LiveFacts:
 
     async def daily_volatility(self, instrument_id: UUID, as_of: datetime) -> Decimal | None:
         return (await self._daily.of(instrument_id, as_of)).volatility
+
+    async def usual_volume(self, instrument_id: UUID, as_of: datetime) -> Sequence[Span]:
+        return await self._daily.spans(instrument_id, as_of)
 
     async def fees_per_unit(self, intent: OrderIntent, as_of: datetime) -> Decimal | None:
         limit = intent.limit_price

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from typing import NamedTuple
 from uuid import UUID
 
 from quantdesk.core.domain import Leg
@@ -43,6 +44,14 @@ class Wanted:
     limit_price: Decimal
     planned_loss: Decimal | None = None
     """For one unit, if there is a stop."""
+
+
+class Span(NamedTuple):
+    """How much was traded in some minutes of a past day."""
+
+    start: datetime
+    end: datetime
+    volume: Decimal
 
 
 @dataclass(frozen=True, slots=True)

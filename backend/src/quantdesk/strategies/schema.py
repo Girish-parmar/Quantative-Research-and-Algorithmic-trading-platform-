@@ -181,10 +181,29 @@ class EventRule(_Part):
 
 
 class Execution(_Part):
-    method: Literal["limit", "limit_chase"] = "limit"
+    """How a position is entered. Exits always use one order at the price that is shown."""
+
+    method: Literal["limit", "limit_chase", "twap", "vwap", "tranches"] = "limit"
     max_revisions: int = Field(default=0, ge=0, le=20)
     seconds_between: int = Field(default=5, ge=1, le=600)
     final_action: Literal["cancel"] = "cancel"
+    slices: int | None = Field(default=None, ge=2, le=50)
+    """The number of parts for twap, vwap and tranches."""
+    duration_minutes: int | None = Field(default=None, ge=1, le=390)
+    """For twap and vwap. What is not filled by then is cancelled."""
+    price_limit_pct: Annotated[Number, Field(gt=0, le=Decimal("0.05"))] | None = None
+    """How much worse than at the start the price may get. Without it: 1%."""
+
+    @model_validator(mode="after")
+    def _fits_the_method(self) -> Self:
+        needs_time = self.method in {"twap", "vwap"}
+        if (self.slices is not None) != (needs_time or self.method == "tranches"):
+            raise ValueError("slices belongs to twap, vwap and tranches, and they need it")
+        if (self.duration_minutes is not None) != needs_time:
+            raise ValueError("duration_minutes belongs to twap and vwap, and they need it")
+        if self.method == "limit" and self.price_limit_pct is not None:
+            raise ValueError("price_limit_pct belongs to the methods with several orders")
+        return self
 
 
 class Limits(_Part):
@@ -209,6 +228,10 @@ class Document(_Part):
     def _names_are_unique(self) -> Self:
         _unique("set", [item.id for item in self.sets])
         _unique("symbol", list(self.universe))
+        if self.execution.method == "vwap" and any(
+            isinstance(leg, OptionLeg) for item in self.sets for leg in item.legs
+        ):
+            raise ValueError("vwap needs a usual volume, which options do not have")
         try:
             self.space.check({})
         except ParameterError as error:

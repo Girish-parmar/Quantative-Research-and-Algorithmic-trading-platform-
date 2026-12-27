@@ -81,6 +81,8 @@ class RiskSnapshot:
     planned_loss: Decimal | None = None
     """What one unit loses if the strategy's stop is reached at its price. None means there is no stop."""
     restrictions: Mapping[UUID, frozenset[EventKind]] | None = None
+    whole: Decimal = Decimal(1)
+    """How many times larger the entry is of which this order is a part. Its limits count for the whole."""
 
 
 @dataclass(frozen=True, slots=True)

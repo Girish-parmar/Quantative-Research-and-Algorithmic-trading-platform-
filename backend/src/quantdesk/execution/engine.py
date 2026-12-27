@@ -6,17 +6,29 @@ gives the same orders.
 
 import logging
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from quantdesk.core.clock import Clock
-from quantdesk.core.domain import OrderIntent, OrderState, Purpose, TradingCalendar
+from quantdesk.core.domain import Leg, OrderIntent, OrderState, Purpose, TradingCalendar
 from quantdesk.core.errors import AppError
 from quantdesk.core.ids import new_trace_id
-from quantdesk.execution.errors import CannotLeaveError, StrategyStoppedError
-from quantdesk.execution.models import ZERO, Held, Turn
+from quantdesk.execution.algos import (
+    Next,
+    begin,
+    equal,
+    first_units,
+    legs_for,
+    next_part,
+    order_id,
+    price_for,
+    usual_volume,
+)
+from quantdesk.execution.errors import CannotLeaveError, NoOrderError, StrategyStoppedError
+from quantdesk.execution.models import ZERO, Held, Turn, Wanted
 from quantdesk.execution.ports import (
     FillSeen,
     Levels,
@@ -28,14 +40,16 @@ from quantdesk.execution.ports import (
     Values,
     Watching,
 )
-from quantdesk.execution.service import PURPOSES, OrderPlanner, Scene
-from quantdesk.orders.models import SavedOrder, Seen
+from quantdesk.execution.service import PURPOSES, OrderPlanner, Scene, limit_price
+from quantdesk.orders.models import Part, SavedOrder, Seen
 from quantdesk.slippage.calibration import Observation
 from quantdesk.slippage.models import Market as SeenMarket
 from quantdesk.strategies.models import Action, Deployment, Emergency, Holding, Moment, Ready, Stage, StepKind
+from quantdesk.strategies.schema import Execution
 
 _LOGGER = logging.getLogger(__name__)
 S = OrderState
+_NEW_YORK = ZoneInfo("America/New_York")
 
 _LOOK_EVERY = timedelta(seconds=5)
 """How often the rules are checked (my choice)."""
@@ -69,6 +83,15 @@ class EngineParts:
     watching: Watching | None = None
     """None in a backtest, where every price is there."""
     fills_seen: FillSeen | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """An entry in several orders, and what comes next."""
+
+    entry_id: UUID
+    orders: tuple[SavedOrder, ...]
+    next: Next
 
 
 class Engine:
@@ -137,10 +160,14 @@ class Engine:
         if item.stage is Stage.CLOSING and not scene.trades.held and not any(o.is_open for o in orders):
             await parts.strategies.set_stage(item.id, Stage.STOPPED, item.reason)
             return Turn(notes=("Everything is closed, so the strategy stopped.",))
-        moment, reasons = await self._moment(scene, steps, orders)
+        split = [found for found in await self._split(scene, orders) if not found.next.over]
+        moment, reasons = await self._moment(scene, steps, orders, split)
         actions, found = await parts.strategies.step(item.run, moment, item.values)
         notes += [*reasons, *found]
         await self._act(actions, scene, done, notes)
+        if moment.emergency is Emergency.NONE:
+            leaving = {action.step.entry_id for action in actions}
+            await self._go_on(scene, [p for p in split if p.entry_id not in leaving], done, notes)
         return Turn(tuple(done), tuple(notes))
 
     async def _scene(self, item: Deployment, ready: Ready, now: datetime) -> Scene:
@@ -171,7 +198,12 @@ class Engine:
     async def _too_old(self, order: SavedOrder, now: datetime) -> bool:
         """An order with an old price is taken back. True if it was cancelled."""
         waits = _EXIT_WAITS if order.intent.purpose in _EXITS else _ENTRY_WAITS
-        if order.sent_at is None or now - order.sent_at < waits or order.cancel_asked:
+        ends = None
+        if order.part is not None:
+            waits, ends = timedelta(seconds=order.part.lives), order.part.ends_at
+        if order.sent_at is None or order.cancel_asked:
+            return False
+        if now - order.sent_at < waits and (ends is None or now < ends):
             return False
         await self._parts.orders.cancel(order.id)
         return True
@@ -179,7 +211,7 @@ class Engine:
     # ---- what the strategy sees ----
 
     async def _moment(
-        self, scene: Scene, steps: Sequence[Action], orders: Sequence[SavedOrder]
+        self, scene: Scene, steps: Sequence[Action], orders: Sequence[SavedOrder], split: Sequence[Split]
     ) -> tuple[Moment, list[str]]:
         item, now = scene.item, scene.as_of
         level = await self._parts.levels.level(item.account_id)
@@ -191,10 +223,12 @@ class Engine:
         by_id = {step.id: step for step in steps}
         unsettled = await self._parts.orders.unsettled(item.account_id)
         working = {order.id for order in orders if order.is_open} | unsettled
+        begun = {
+            order.entry_id for order in orders
+            if order.id in working and order.intent.purpose == Purpose.ENTRY
+        } | {found.entry_id for found in split}  # fmt: skip
         entering = {
-            (by_id[made].step.set_id, by_id[made].step.instrument_id)
-            for made, order in ((order.intent.intent_id, order) for order in orders)
-            if made in by_id and order.id in working and order.intent.purpose == Purpose.ENTRY
+            (step.step.set_id, step.step.instrument_id) for made, step in by_id.items() if made in begun
         }
         moment = Moment(
             as_of=now,
@@ -283,22 +317,104 @@ class Engine:
         if missing:
             more = await self._parts.market.facts(missing | scene.facts.keys(), scene.as_of)
             scene = Scene(scene.as_of, item, scene.ready, scene.value, scene.working, scene.trades, more)
-        wanted = await self._parts.planner.plan(action, scene)
+        wanted, part = await self._parts.planner.plan(action, scene), None
+        if step.kind is StepKind.ENTRY and scene.ready.document.execution.method != "limit":
+            wanted, part = await self._first_part(action, wanted, scene)
+        entry_id = action.id if step.kind is StepKind.ENTRY else step.entry_id
+        return await self._send(action.id, PURPOSES[step.kind], wanted, entry_id, part, scene)
+
+    async def _send(
+        self,
+        intent_id: UUID,
+        purpose: Purpose,
+        wanted: Wanted,
+        entry_id: UUID | None,
+        part: Part | None,
+        scene: Scene,
+    ) -> SavedOrder:
         intent = OrderIntent(
-            intent_id=action.id,
-            account_id=item.account_id,
-            strategy_version_id=item.version_id,
-            mode=item.mode,
+            intent_id=intent_id,
+            account_id=scene.item.account_id,
+            strategy_version_id=scene.item.version_id,
+            mode=scene.item.mode,
             legs=wanted.legs,
             limit_price=wanted.limit_price,
-            purpose=PURPOSES[step.kind],
+            purpose=purpose,
             created_at=scene.as_of,
             trace_id=new_trace_id(self._clock),
         )
-        entry_id = action.id if step.kind is StepKind.ENTRY else step.entry_id
         return await self._parts.orders.place(
-            intent, entry_id=entry_id, planned_loss=wanted.planned_loss, seen=await self._seen(intent, scene)
+            intent,
+            entry_id=entry_id,
+            planned_loss=wanted.planned_loss,
+            seen=await self._seen(intent, scene),
+            part=part,
         )
+
+    # ---- entries in several orders ----
+
+    async def _weights(self, rule: Execution, legs: Sequence[Leg], began: datetime) -> tuple[Decimal, ...]:
+        slices = rule.slices or 1
+        if rule.method != "vwap":
+            return equal(slices)
+        spans = await self._parts.market.usual_volume(legs[0].instrument_id, began)
+        return usual_volume(spans, began, rule.duration_minutes or 1, slices)
+
+    async def _first_part(self, action: Action, wanted: Wanted, scene: Scene) -> tuple[Wanted, Part]:
+        rule, now = scene.ready.document.execution, scene.as_of
+        session = self._parts.calendar.session(now.astimezone(_NEW_YORK).date())
+        if session is None:
+            raise NoOrderError("The market is closed.")
+        part = begin(rule, action.id, wanted, now, session.closes)
+        weights = await self._weights(rule, wanted.legs, now)
+        legs = legs_for(wanted.legs, first_units(rule, part, weights))
+        price = price_for(rule, part, legs, wanted.limit_price, scene.facts)
+        return replace(wanted, legs=legs, limit_price=price or wanted.limit_price), part
+
+    async def _split(self, scene: Scene, orders: Sequence[SavedOrder]) -> list[Split]:
+        """Entries that are not finished. If the last order is an exit or an adjustment, nothing is added."""
+        rule, now = scene.ready.document.execution, scene.as_of
+        if not any(order.part is not None and now < order.part.ends_at for order in orders):
+            return []
+        unsettled = await self._parts.orders.unsettled(scene.item.account_id)
+        by_entry: dict[UUID, list[SavedOrder]] = {}
+        for order in orders:
+            if order.entry_id is not None:
+                by_entry.setdefault(order.entry_id, []).append(order)
+        found = []
+        for entry_id, mine in by_entry.items():
+            part = mine[-1].part
+            if part is None or now >= part.ends_at:
+                continue
+            weights = await self._weights(rule, mine[0].intent.legs, part.began_at)
+            found.append(Split(entry_id, tuple(mine), next_part(rule, mine, unsettled, now, weights)))
+        return found
+
+    async def _go_on(
+        self, scene: Scene, split: Sequence[Split], done: list[SavedOrder], notes: list[str]
+    ) -> None:
+        rule = scene.ready.document.execution
+        for found in split:
+            last, units = found.orders[-1], found.next.units
+            if not units or last.part is None:
+                continue
+            part = replace(last.part, number=found.next.number)
+            legs = legs_for(last.intent.legs, units)
+            try:
+                price = price_for(rule, part, legs, limit_price(legs, scene.facts), scene.facts)
+                if price is None:
+                    notes.append("The price is beyond the limit of this entry, so it waits.")
+                    continue
+                wanted = Wanted(legs, price, last.planned_loss)
+                order = await self._send(
+                    order_id(part, part.number), Purpose.ENTRY, wanted, found.entry_id, part, scene
+                )
+            except AppError as error:
+                notes.append(error.message)
+                continue
+            done.append(order)
+            if order.state is S.RISK_REFUSED:
+                notes.append(order.reason)
 
     # ---- learning from real prices ----
 

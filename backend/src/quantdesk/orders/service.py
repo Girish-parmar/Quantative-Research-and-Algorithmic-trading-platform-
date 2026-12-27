@@ -18,12 +18,12 @@ from quantdesk.core.ids import is_emergency, new_trace_id
 from quantdesk.core.retry import retry_read
 from quantdesk.orders.errors import OrderStateError, RecordsDifferError
 from quantdesk.orders.lifecycle import AT_BROKER, after, contradicts, move
-from quantdesk.orders.models import Check, Finding, Message, OrderEvent, Problem, SavedOrder, Seen
+from quantdesk.orders.models import Check, Finding, Message, OrderEvent, Part, Problem, SavedOrder, Seen
 from quantdesk.orders.ports import Books, MarketFacts, OrderStore, Safety
 from quantdesk.orders.reconcile import Ours, Theirs, compare
 from quantdesk.orders.router import OrderRouter
 from quantdesk.portfolio.models import AccountValue, Details
-from quantdesk.risk.models import RiskSnapshot, WorkingOrder
+from quantdesk.risk.models import RiskSnapshot, WorkingOrder, units_of
 from quantdesk.risk.ports import RiskGate
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +53,12 @@ _OVERLAP = timedelta(hours=1)
 _READ_SECONDS = 20
 
 
+def _whole(order: SavedOrder | None) -> Decimal:
+    if order is None or order.part is None:
+        return Decimal(1)
+    return Decimal(order.part.units) / units_of(order.intent.legs)
+
+
 class AccountSnapshot:
     """What risk looks at, read while the account is locked."""
 
@@ -63,15 +69,18 @@ class AccountSnapshot:
         market: MarketFacts,
         safety: Safety,
         planned_loss: Decimal | None,
+        order: SavedOrder | None = None,
     ) -> None:
         self._store = store
         self._books = books
         self._market = market
         self._safety = safety
         self._planned_loss = planned_loss
+        self._order = order
 
     async def read(self, intent: OrderIntent, as_of: datetime) -> RiskSnapshot:
         account_id = intent.account_id
+        order = self._order
         value = await self._books.value(account_id)
         working = [
             order
@@ -103,10 +112,13 @@ class AccountSnapshot:
             ),
             facts=await self._market.facts(ids, as_of),
             orders_last_minute=await self._store.sent_since(account_id, as_of - timedelta(minutes=1)),
-            entries_today=await self._store.entries_since(account_id, intent.strategy_version_id, midnight),
+            entries_today=await self._store.entries_since(
+                account_id, intent.strategy_version_id, midnight, order.entry_id if order else None
+            ),
             fees_per_unit=await self._market.fees_per_unit(intent, as_of),
             blocked=await self.blocked(account_id, as_of),
             planned_loss=self._planned_loss,
+            whole=_whole(order),
         )
 
     async def _history(
@@ -183,14 +195,36 @@ class OrderService:
         entry_id: UUID | None = None,
         planned_loss: Decimal | None = None,
         seen: Seen | None = None,
+        part: Part | None = None,
     ) -> SavedOrder:
         """The same intent is one order, however often it is placed. It goes on where it stopped."""
         now = self._clock.now()
-        new = SavedOrder(intent, S.CREATED, now, now, entry_id=entry_id, planned_loss=planned_loss, seen=seen)
+        new = SavedOrder(
+            intent, S.CREATED, now, now, entry_id=entry_id, planned_loss=planned_loss, seen=seen, part=part
+        )
+        if part is not None:
+            await self._check_part(new, part)
         order = await self._store.add(new)
         if order.state not in {S.CREATED, S.APPROVED} or order.cancel_asked:
             return order
         return await self._decide(order)
+
+    async def _check_part(self, order: SavedOrder, part: Part) -> None:
+        """The last guard, whatever the method asks for: all parts together are never more than the whole."""
+        account_id = order.intent.account_id
+        others = [
+            item for item in await self._store.of_entry(account_id, part.of)
+            if item.id != order.id and item.intent.purpose == order.intent.purpose
+        ]  # fmt: skip
+        settling = await self.unsettled(account_id)
+        if any(item.is_open or item.id in settling for item in others):
+            raise OrderStateError("The part before this one has not ended yet.")
+        if any(item.part is None or item.part.units != part.units for item in others):
+            raise OrderStateError("This order belongs to another entry.")
+        if order.entry_id != part.of or self._clock.now() >= part.ends_at:
+            raise OrderStateError("This entry is over.")
+        if sum(item.units_done for item in others) + units_of(order.intent.legs) > part.units:
+            raise OrderStateError("All parts together would be more than the whole entry.")
 
     async def _decide(self, order: SavedOrder) -> SavedOrder:
         parts = self._parts
@@ -198,7 +232,7 @@ class OrderService:
         stopped = await parts.safety.stops(order.intent.account_id)
         if stopped:
             return await self._change(order.id, lambda now, _: self._refused(now, stopped))
-        reader = self._reader(order.planned_loss)
+        reader = self._reader(order)
         decision, approved = await parts.risk.decide(order.intent, reader)
         if approved is None:
             reason = " ".join(result.reason for result in decision.results if result.reason)
@@ -222,9 +256,9 @@ class OrderService:
             reason = error.message
             return await self._change(order.id, lambda now, _: self._refused(now, reason))
 
-    def _reader(self, planned_loss: Decimal | None = None) -> AccountSnapshot:
-        parts = self._parts
-        return AccountSnapshot(parts.store, parts.books, parts.market, parts.safety, planned_loss)
+    def _reader(self, order: SavedOrder | None = None) -> AccountSnapshot:
+        parts, planned = self._parts, order.planned_loss if order else None
+        return AccountSnapshot(parts.store, parts.books, parts.market, parts.safety, planned, order)
 
     async def blocked(self, account_id: UUID) -> tuple[str, ...]:
         """Why no new position may begin now."""

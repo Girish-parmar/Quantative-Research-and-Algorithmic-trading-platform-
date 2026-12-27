@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
 from uuid import UUID
 
@@ -10,6 +10,7 @@ from quantdesk.brokers.models import BrokerOrder
 from quantdesk.core.domain import Fill, Leg, OrderIntent, OrderState
 from quantdesk.core.ids import client_order_id
 from quantdesk.orders.lifecycle import FINAL
+from quantdesk.risk.models import units_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +21,24 @@ class Seen:
     ask: Decimal
     daily_volume: Decimal | None = None
     daily_volatility: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """This order is one part of a larger entry."""
+
+    of: UUID
+    """The step of the strategy."""
+    number: int
+    units: int
+    """Of the whole entry. All parts together never trade more."""
+    limit: Decimal
+    """No part has a worse price."""
+    began_at: datetime
+    ends_at: datetime
+    """No part begins later, and what is left then is cancelled."""
+    lives: int
+    """After so many seconds this part is cancelled."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +66,7 @@ class SavedOrder:
     """The person who agreed, if one had to."""
     seen: Seen | None = None
     """Only for an order with one leg."""
+    part: Part | None = None
 
     @property
     def id(self) -> str:
@@ -59,6 +79,13 @@ class SavedOrder:
     @property
     def done(self) -> tuple[Decimal, ...]:
         return self.filled or (Decimal(0),) * len(self.intent.legs)
+
+    @property
+    def units_done(self) -> int:
+        """Of several legs the one that is furthest counts, so it is never too little."""
+        units = units_of(self.intent.legs)
+        parts = zip(self.done, self.intent.legs, strict=True)
+        return int(max(done * units / leg.quantity for done, leg in parts).to_integral_value(ROUND_CEILING))
 
     @property
     def left(self) -> tuple[Leg, ...]:

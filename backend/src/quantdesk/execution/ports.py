@@ -7,8 +7,8 @@ from typing import Protocol
 from uuid import UUID
 
 from quantdesk.core.domain import Fill, Mode, OrderIntent
-from quantdesk.execution.models import Trades
-from quantdesk.orders.models import SavedOrder, Seen
+from quantdesk.execution.models import Span, Trades
+from quantdesk.orders.models import Part, SavedOrder, Seen
 from quantdesk.orders.ports import MarketFacts
 from quantdesk.portfolio.models import AccountValue
 from quantdesk.slippage.calibration import Observation
@@ -38,6 +38,7 @@ class Orders(Protocol):
         entry_id: UUID | None = None,
         planned_loss: Decimal | None = None,
         seen: Seen | None = None,
+        part: Part | None = None,
     ) -> SavedOrder: ...
 
     async def cancel(self, client_order_id: str) -> SavedOrder: ...
@@ -54,6 +55,9 @@ class Orders(Protocol):
 
 class Market(MarketFacts, Protocol):
     async def daily_volatility(self, instrument_id: UUID, as_of: datetime) -> Decimal | None: ...
+
+    async def usual_volume(self, instrument_id: UUID, as_of: datetime) -> Sequence[Span]:
+        """Of the last days before that day, in short spans. Empty if it is not known."""
 
 
 class TradeReader(Protocol):
