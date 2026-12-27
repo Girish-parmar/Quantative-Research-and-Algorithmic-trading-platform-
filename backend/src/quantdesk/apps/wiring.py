@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
-from itertools import cycle
+from itertools import cycle, pairwise
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID
@@ -28,6 +28,7 @@ from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
+from quantdesk.backtest.models import in_new_york
 from quantdesk.backtest.repository import SavedBacktests
 from quantdesk.backtest.service import BacktestParts, BacktestService, is_real_test
 from quantdesk.brokers.adapters.alpaca import AlpacaBroker, read_keys
@@ -61,7 +62,7 @@ from quantdesk.execution.models import Held, Span, Trades
 from quantdesk.execution.service import OrderPlanner
 from quantdesk.features.service import FeatureService
 from quantdesk.history.errors import NoHistoryError
-from quantdesk.history.models import Adjustment, Columns
+from quantdesk.history.models import Adjustment, Columns, Series
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory
 from quantdesk.history.providers.ibkr import IbkrHistory
@@ -103,6 +104,10 @@ from quantdesk.performance.trades import Finder
 from quantdesk.portfolio.models import Mark
 from quantdesk.portfolio.ports import PortfolioReader
 from quantdesk.portfolio.service import PortfolioService
+from quantdesk.portfolio_opt.errors import PortfolioPlanError
+from quantdesk.portfolio_opt.models import ItemKind, Material, Wish
+from quantdesk.portfolio_opt.repository import SavedPlans
+from quantdesk.portfolio_opt.service import PlanService, owners_limits
 from quantdesk.risk.models import Facts, units_of
 from quantdesk.risk.repository import SavedDecisions
 from quantdesk.risk.service import RiskEngine, RiskService
@@ -126,7 +131,7 @@ from quantdesk.validation.holdout import FinalTests
 from quantdesk.validation.models import Subject
 from quantdesk.validation.repository import SavedFinals, SavedTrials, SavedValidations
 from quantdesk.validation.service import ValidationParts, ValidationService
-from quantdesk.validation.trials import TrialBook
+from quantdesk.validation.trials import TrialBook, returns_of
 from quantdesk.volatility.models import Measure
 from quantdesk.volatility.service import VolatilityService
 
@@ -631,6 +636,68 @@ def _one_step_away(space: Space, values: Mapping[str, ParameterValue]) -> Iterat
                 yield space.check(changed)
 
 
+class PlanReturns:
+    """The daily returns of instruments from their saved prices, and of strategies from their backtests."""
+
+    def __init__(
+        self, history: HistoryService, instruments: InstrumentService, strategies: StrategyService,
+        backtests: BacktestService,
+    ) -> None:  # fmt: skip
+        self._history = history
+        self._instruments = instruments
+        self._strategies = strategies
+        self._backtests = backtests
+
+    async def load(self, wish: Wish, now: datetime) -> Material:
+        names: list[str] = []
+        lines: list[Mapping[date, float]] = []
+        data = {}
+        for item in wish.items:
+            is_share = item.kind is ItemKind.INSTRUMENT
+            name, line, data_hash = await (self._prices if is_share else self._strategy)(item.id, wish, now)
+            while name in names:
+                name += "'"
+            names.append(name)
+            lines.append({day: value for day, value in line.items() if wish.start <= day <= wish.end})
+            data[name] = data_hash
+        days = sorted(set.intersection(*(set(line) for line in lines)))
+        left_out = len(set().union(*lines)) - len(days)
+        notes = [f"{left_out} days are left out, because not all of them have a result."] if left_out else []
+        if wish.prices == Adjustment.SPLIT:
+            notes.append("Dividends are left out, because the prices are adjusted only for splits.")
+        table = np.array([[line[day] for line in lines] for day in days], dtype=np.float64)
+        return Material(tuple(names), tuple(days), table.reshape(len(days), len(lines)), data, tuple(notes))
+
+    async def _prices(
+        self, instrument_id: UUID, wish: Wish, now: datetime
+    ) -> tuple[str, Mapping[date, float], str]:
+        first, last = (datetime.combine(day, time(), _NEW_YORK) for day in (wish.start, wish.end))
+        series = Series(instrument_id, Timeframe.D1, wish.source, Adjustment(wish.prices))
+        found = await self._history.bars(series, first, last + timedelta(days=1), as_of=now)
+        item = (await self._instruments.get_many([instrument_id], now))[instrument_id]
+        pairs = pairwise(found.bars)
+        return (
+            item.symbol,
+            {in_new_york(b.start): float(b.close / a.close) - 1 for a, b in pairs},
+            found.data_hash,
+        )
+
+    async def _strategy(
+        self, backtest_id: UUID, wish: Wish, now: datetime
+    ) -> tuple[str, Mapping[date, float], str]:
+        item = await self._backtests.get(backtest_id)
+        if item.result is None:
+            raise PortfolioPlanError("This backtest is not finished or has no result.")
+        if not is_real_test(item, item.setup.version_id):
+            raise PortfolioPlanError(
+                "Use a backtest by the whole trading loop, with costs and closed trades."
+            )
+        version = await self._strategies.get(item.setup.version_id)
+        text = json.dumps(dict(item.result.data), sort_keys=True)
+        name = f"{version.document.name}, version {version.number}"
+        return name, returns_of(item.result), hashlib.sha256(text.encode()).hexdigest()
+
+
 def limits_hash(settings: Settings) -> str:
     """The owner's limits decide what a test may do, so each result remembers them."""
     text = settings.order_limits.model_dump_json() + settings.risk_limits.model_dump_json()
@@ -1026,6 +1093,7 @@ class Container:
     backtests: BacktestService
     validations: ValidationService
     optimizations: OptimizeService
+    plans: PlanService
     portfolio: PortfolioService
     performance: PerformanceService
     daily: DailyFacts
@@ -1107,6 +1175,10 @@ def build_container(
     subjects, limits = StrategySubjects(strategies), limits_hash(settings)
     finals = FinalTests(SavedFinals(database), subjects, clock)
     trials = TrialBook(SavedTrials(database), subjects, clock, version)
+    backtests = BacktestService(
+        BacktestParts(SavedBacktests(database), strategies, finals, trials, clock, version, limits)
+    )
+    whole = settings.risk_limits.portfolio
     validations = evidence.validations = ValidationService(
         ValidationParts(
             SavedValidations(database),
@@ -1227,10 +1299,18 @@ def build_container(
         measures=measures,
         strategy_events=strategy_events,
         strategies=strategies,
-        backtests=BacktestService(
-            BacktestParts(SavedBacktests(database), strategies, finals, trials, clock, version, limits)
-        ),
+        backtests=backtests,
         validations=validations,
+        plans=PlanService(
+            SavedPlans(database),
+            PlanReturns(history, instruments, strategies, backtests),
+            clock,
+            owners_limits(
+                float(whole.max_position),
+                float(whole.max_total_exposure),
+                float(whole.max_loss_in_10_percent_move),
+            ),
+        ),
         optimizations=OptimizeService(
             OptimizeParts(
                 SavedOptimizations(database), subjects, subjects, trials, finals, clock, version, limits

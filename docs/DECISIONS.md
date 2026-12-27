@@ -233,6 +233,11 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-225 | 2026-12-27 | T072 | A walk forward chooses on the first half of the days, uses the choice on the next eighth, and chooses again, four times, with one day between (my choice). It leaves out the costs of the change to another setting. | It shows what the search would have found on days that it did not know. |
 | D-226 | 2026-12-27 | T072 | After the final test of a strategy no search and no check of it is possible. A search that was waiting ends without an attempt. | "Do not tune after seeing the final test." |
 | D-227 | 2026-12-27 | T072 | A search with the fast version is allowed. The check afterwards always uses the whole loop. | It is about 60 times faster. It never counts as a test. |
+| D-228 | 2026-12-27 | T073 | A plan uses at most the owner's largest position for each item, also for a strategy. All of them together use at most the total exposure, and never more than what loses the owner's limit in a fall of 10% of everything. With the limits of today this is half of the money. | The risk rules refuse more, so a plan above it could never be traded. |
+| D-229 | 2026-12-27 | T073 | No method guesses future returns. The covariance is pulled towards equal and independent items (Ledoit and Wolf). | Guesses of returns are mostly noise, and they decide everything if they are used. |
+| D-230 | 2026-12-27 | T073 | The comparison chooses from all days before, waits one day, holds for about 21 trading days and chooses again, on the second half of the days. Buying and selling costs 0.05% of the value (my choice). At least 120 common days are needed (my choice). | No method may be judged on days that it knew. |
+| D-231 | 2026-12-27 | T073 | After the limit of one item is reached, the rest is divided between the others in the same proportions. So risk parity and HRP are only exact if no limit is reached. With so few items that all are at their limit, all methods are the same, and the plan says so. | The limits come before the method. |
+| D-232 | 2026-12-27 | T073 | A plan is only a proposal. No order comes from it. | Portfolio screens come later (T094). |
 
 ## Library licences
 
