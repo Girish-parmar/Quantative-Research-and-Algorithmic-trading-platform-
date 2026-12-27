@@ -61,7 +61,7 @@ class BrokerPort(Protocol):
     async def fills(self, account_id: UUID, since: datetime) -> Sequence[Fill]:
         """For what was missed while the connection was lost."""
 
-    def updates(self, account_id: UUID) -> AsyncGenerator[BrokerUpdate]:
+    def updates(self, account_id: UUID) -> AsyncGenerator[BrokerUpdate | None]:
         """It ends or raises an error when the connection is lost. It never reconnects by itself."""
 
     async def close(self) -> None: ...

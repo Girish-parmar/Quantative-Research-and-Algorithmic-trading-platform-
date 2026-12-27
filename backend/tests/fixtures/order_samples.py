@@ -21,6 +21,7 @@ from quantdesk.orders.service import OrderParts, OrderService
 from quantdesk.portfolio import ledger
 from quantdesk.portfolio.errors import LedgerMismatchError
 from quantdesk.portfolio.models import (
+    Account,
     AccountValue,
     Book,
     Details,
@@ -59,16 +60,29 @@ class Ledger:
     def __init__(self, clock: SimulatedClock, cash: D) -> None:
         self.clock = clock
         self.done: dict[str, Transaction] = {}
+        self.lines: list[Saved] = []
         self.saved: list[SavedValue] = []
         self.marks: dict[UUID, D] = {}
         self.fail: Exception | None = None
         self._add(ledger.deposit(cash, Details(clock.now(), "start", "t")))
 
     def _add(self, change: Transaction) -> Saved:
-        self.done.setdefault(change.details.reference, change)
-        return Saved(uuid4(), ACCOUNT, len(self.done), self.clock.now(), change)
+        if change.details.reference not in self.done:
+            self.done[change.details.reference] = change
+            self.lines.append(Saved(uuid4(), ACCOUNT, len(self.done), self.clock.now(), change))
+        reference = change.details.reference
+        return next(line for line in self.lines if line.change.details.reference == reference)
 
-    def lots(self) -> dict[Holder, Lot]:
+    async def history(self, account_id: UUID, *, newest: int | None = None) -> list[Saved]:
+        return self.lines[-newest:] if newest else list(self.lines)
+
+    async def account(self, account_id: UUID) -> Account:
+        return Account(account_id, "Test", Mode.PAPER, NOW)
+
+    async def lots(self, account_id: UUID = ACCOUNT) -> dict[Holder, Lot]:
+        return self.held()
+
+    def held(self) -> dict[Holder, Lot]:
         return ledger.after({}, self.done.values())
 
     async def value(self, account_id: UUID) -> AccountValue:
@@ -78,7 +92,7 @@ class Ledger:
         now = self.clock.now()
         marks = {item: Mark(price, now) for item, price in self.marks.items()}
         missing = sum(1 for c in self.done.values() if c.kind is Kind.FILL and not c.fees_known)
-        return valued(account_id, now, self.lots(), totals, ITEMS, marks, missing)
+        return valued(account_id, now, self.held(), totals, ITEMS, marks, missing)
 
     async def values(self, account_id: UUID) -> Sequence[SavedValue]:
         return self.saved
@@ -96,7 +110,7 @@ class Ledger:
             fill.filled_at, reference, details.trace_id, details.strategy_version_id,
             details.entry_id, details.purpose, fill.client_order_id,
         )  # fmt: skip
-        return self._add(ledger.fill(ITEMS[fill.instrument_id], fill, self.lots(), full))
+        return self._add(ledger.fill(ITEMS[fill.instrument_id], fill, self.held(), full))
 
 
 class Decisions:
@@ -135,14 +149,19 @@ class Market:
     def __init__(self, clock: SimulatedClock) -> None:
         self.clock = clock
         self.prices = {ACME.id: "100", OTHER.id: "50"}
+        self.priced_at: datetime | None = None
+        """None means that every price is fresh."""
 
     async def facts(self, instrument_ids: Collection[UUID], as_of: datetime) -> Mapping[UUID, Facts]:
-        now = self.clock.now()
+        now = self.priced_at or self.clock.now()
         return {
             item: facts(ITEMS[item], self.prices[item], known_at=now)
             for item in instrument_ids
             if item in self.prices
         }
+
+    async def daily_volatility(self, instrument_id: UUID, as_of: datetime) -> D | None:
+        return D("0.02")
 
     async def fees_per_unit(self, intent: OrderIntent, as_of: datetime) -> D | None:
         return D(0)
@@ -216,7 +235,7 @@ class Desk:
             await self.orders.handle(ACCOUNT, update)
 
     def held(self) -> dict[UUID, D]:
-        return {holder.instrument_id: lot.quantity for holder, lot in self.books.lots().items()}
+        return {holder.instrument_id: lot.quantity for holder, lot in self.books.held().items()}
 
     async def at_broker(self) -> int:
         """Every order that ever arrived there."""

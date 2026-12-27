@@ -5,7 +5,7 @@ it is published again, so handlers use `process_once` to make a repeat harmless.
 """
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
@@ -33,6 +33,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock
 from quantdesk.core.config import ConfigError, DatabaseSettings
+from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.events import Event, event_from_json
 
 _CONNECT_SECONDS = 5
@@ -108,6 +109,26 @@ class Database:
         """Commit at the end, or undo everything if an error leaves the block."""
         async with self._sessions.begin() as session:
             yield session
+
+    @asynccontextmanager
+    async def only_one(self, name: str) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+        """Holds a name for as long as the block runs. Nobody else can have it at the same time.
+
+        Gives a function that raises an error if the connection, and so the name, was lost.
+        """
+        query = select(func.pg_try_advisory_lock(func.hashtextextended(name, 0)))
+        async with self._engine.connect() as connection:
+            held = await connection.execution_options(isolation_level="AUTOCOMMIT")
+            if not await held.scalar(query):
+                raise SystemProblem(f"{name} is running already.", code=ErrorCode.SYSTEM_UNAVAILABLE)
+
+            async def still_mine() -> None:
+                await held.execute(text("select 1"))
+
+            try:
+                yield still_mine
+            finally:
+                await connection.invalidate()  # closes it, and with it the name is free again
 
     async def check(self) -> None:
         """Raise an error if the database does not answer."""

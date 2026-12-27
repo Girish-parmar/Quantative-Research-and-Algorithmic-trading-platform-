@@ -110,12 +110,17 @@ async def run(container: Container, jobs: Iterable[Job], name: str) -> None:
         await container.close()
 
 
-def start(name: str, jobs: Callable[[Container], list[Job]]) -> None:
-    """The same start for every background process."""
+def prepare() -> Container:
+    """The same beginning for every background process."""
     settings = settings_from_environment(os.environ)
     configure_logging(settings.logging.level, code_version=quantdesk.__version__, mode=settings.trading.mode)
     container = build_container(settings)
     logging.getLogger().addHandler(container.operations.collector)
+    return container
+
+
+def start(name: str, jobs: Callable[[Container], list[Job]]) -> None:
+    container = prepare()
     asyncio.run(run(container, jobs(container), name))
 
 

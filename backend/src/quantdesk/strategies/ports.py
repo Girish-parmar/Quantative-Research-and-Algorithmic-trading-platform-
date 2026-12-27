@@ -35,6 +35,8 @@ class ActionLog(Protocol):
     ) -> Action | None:
         """None if this step already happened, or if there were enough entries today."""
 
+    async def all(self, run: Run) -> list[Action]: ...
+
 
 class StrategyReader(Protocol):
     async def get(self, version_id: UUID) -> Version: ...

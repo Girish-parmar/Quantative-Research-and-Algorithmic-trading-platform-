@@ -12,7 +12,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import (
     DateTime,
     ForeignKey,
+    Index,
     Integer,
+    Numeric,
     Select,
     String,
     Text,
@@ -20,19 +22,32 @@ from sqlalchemy import (
     Uuid,
     func,
     select,
+    text,
+    update,
 )
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
 from quantdesk.core.database import Base, Database
-from quantdesk.core.domain import Side
+from quantdesk.core.domain import Mode, Side
 from quantdesk.core.ids import new_id
 from quantdesk.scanner.conditions import Checked
 from quantdesk.strategies.errors import StrategyError
 from quantdesk.strategies.evaluator import day_in_new_york
 from quantdesk.strategies.lifecycle import State, StateChange
-from quantdesk.strategies.models import Action, ChosenContract, Fired, Past, Run, Step, StepKind, Version
+from quantdesk.strategies.models import (
+    Action,
+    ChosenContract,
+    Deployment,
+    Fired,
+    Past,
+    Run,
+    Stage,
+    Step,
+    StepKind,
+    Version,
+)
 from quantdesk.strategies.schema import Document, read
 
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -91,6 +106,48 @@ class ActionRow(Base):
     details: Mapped[str] = mapped_column(Text)
 
     __table_args__ = (UniqueConstraint("version_id", "account_id", "mode", "step_key"),)
+
+
+class DeploymentRow(Base):
+    __tablename__ = "deployments"
+    __table_args__ = (
+        Index(
+            "uq_deployments_running",
+            "version_id",
+            "account_id",
+            unique=True,
+            postgresql_where=text("stage <> 'stopped'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(100), unique=True)
+    version_id: Mapped[UUID] = mapped_column(ForeignKey("strategy_versions.id"))
+    account_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("portfolio_accounts.id"))
+    mode: Mapped[str] = mapped_column(String(10))
+    capital: Mapped[Decimal] = mapped_column(Numeric)
+    parameters: Mapped[str] = mapped_column(Text)
+    stage: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[UUID] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+def _deployment(row: DeploymentRow) -> Deployment:
+    return Deployment(
+        id=row.id,
+        version_id=row.version_id,
+        account_id=row.account_id,
+        mode=Mode(row.mode),
+        capital=row.capital,
+        values=json.loads(row.parameters),
+        stage=Stage(row.stage),
+        reason=row.reason,
+        created_by=row.created_by,
+        created_at=row.created_at,
+        changed_at=row.changed_at,
+    )
 
 
 def fingerprint(content: str, instrument_ids: str) -> str:
@@ -187,6 +244,45 @@ class StrategyRepository:
         query = select(VersionRow).where(VersionRow.strategy_id == strategy_id).order_by(VersionRow.number)
         return await self._versions(list(await self._session.scalars(query)))
 
+    # ---- deployments ----
+
+    async def deploy(self, item: Deployment, key: str) -> Deployment:
+        """The one that was made with this key before, if there is one."""
+        await self.lock(f"deploy/{key}")
+        old = await self._session.scalar(select(DeploymentRow).where(DeploymentRow.request_key == key))
+        if old is not None:
+            return _deployment(old)
+        row = DeploymentRow(
+            id=item.id,
+            request_key=key,
+            version_id=item.version_id,
+            account_id=item.account_id,
+            mode=item.mode,
+            capital=item.capital,
+            parameters=json.dumps(dict(item.values), default=str),
+            stage=item.stage,
+            reason=item.reason,
+            created_by=item.created_by,
+            created_at=item.created_at,
+            changed_at=item.changed_at,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return _deployment(row)
+
+    async def deployments(self, account_id: UUID) -> list[Deployment]:
+        query = select(DeploymentRow).where(DeploymentRow.account_id == account_id)
+        query = query.order_by(DeploymentRow.created_at, DeploymentRow.id)
+        return [_deployment(row) for row in await self._session.scalars(query)]
+
+    async def deployment(self, deployment_id: UUID) -> Deployment | None:
+        row = await self._session.get(DeploymentRow, deployment_id, with_for_update=True)
+        return _deployment(row) if row else None
+
+    async def save_stage(self, item: Deployment) -> None:
+        values = {"stage": item.stage, "reason": item.reason, "changed_at": item.changed_at}
+        await self._session.execute(update(DeploymentRow).where(DeploymentRow.id == item.id).values(**values))
+
     async def _versions(self, rows: Sequence[VersionRow]) -> list[Version]:
         query = (
             select(StateRow.version_id, StateRow.state)
@@ -214,6 +310,44 @@ def _to_version(row: VersionRow, state: State) -> Version:
     )
 
 
+def _past(actions: Sequence[Action], as_of: datetime) -> Past:
+    bars, adjustments, exits = set(), {}, Counter[UUID]()
+    for action in actions:
+        step = action.step
+        if step.entry_id is None:
+            bars.add((step.set_id, step.instrument_id, step.bar_time))
+        elif step.kind is StepKind.ADJUSTMENT:
+            adjustments[step.entry_id, step.adjustment_id] = Fired(step.number, action.at)
+        else:
+            exits[step.entry_id] += 1
+    days = [(action.step.kind, action.at) for action in actions]
+    return Past(_entries_on_day(days, as_of), frozenset(bars), adjustments, dict(exits))
+
+
+class ActionsInMemory:
+    """For backtests. It keeps the same promises as the database."""
+
+    def __init__(self) -> None:
+        self._runs: dict[Run, dict[str, Action]] = {}
+
+    async def all(self, run: Run) -> list[Action]:
+        return list(self._runs.get(run, {}).values())
+
+    async def past(self, run: Run, as_of: datetime) -> Past:
+        return _past(await self.all(run), as_of)
+
+    async def add(
+        self, run: Run, step: Step, contracts: tuple[ChosenContract, ...], at: datetime, max_entries: int
+    ) -> Action | None:
+        known = self._runs.setdefault(run, {})
+        days = [(action.step.kind, action.at) for action in known.values()]
+        full = step.kind is StepKind.ENTRY and _entries_on_day(days, at) >= max_entries
+        if full or step.key in known:
+            return None
+        known[step.key] = Action(new_id(), step, at, contracts)
+        return known[step.key]
+
+
 class SavedActions:
     """Steps in the database. The unique key makes sure that each one is there only once."""
 
@@ -221,16 +355,7 @@ class SavedActions:
         self._database = database
 
     async def past(self, run: Run, as_of: datetime) -> Past:
-        rows = await self._rows(run)
-        bars, adjustments, exits = set(), {}, Counter[UUID]()
-        for row in rows:
-            if row.entry_id is None:
-                bars.add((row.set_id, row.instrument_id, row.bar_time))
-            elif row.kind == StepKind.ADJUSTMENT:
-                adjustments[row.entry_id, row.adjustment_id] = Fired(row.number, row.at)
-            else:
-                exits[row.entry_id] += 1
-        return Past(_entries_on_day(rows, as_of), frozenset(bars), adjustments, dict(exits))
+        return _past(await self.all(run), as_of)
 
     async def _rows(self, run: Run) -> list[ActionRow]:
         async with self._database.transaction() as session:
@@ -249,7 +374,7 @@ class SavedActions:
             if step.kind is StepKind.ENTRY:
                 start = datetime.combine(day_in_new_york(at), time(), _NEW_YORK)
                 rows = list(await session.scalars(_of(run).where(ActionRow.at >= start)))
-                if _entries_on_day(rows, at) >= max_entries:
+                if _entries_on_day([(row.kind, row.at) for row in rows], at) >= max_entries:
                     return None
             values = {
                 "id": new_id(),
@@ -280,9 +405,9 @@ def _of(run: Run) -> Select[ActionRow]:
     )
 
 
-def _entries_on_day(rows: Sequence[ActionRow], as_of: datetime) -> int:
+def _entries_on_day(steps: Sequence[tuple[str, datetime]], as_of: datetime) -> int:
     today = day_in_new_york(as_of)
-    return sum(row.kind == StepKind.ENTRY and day_in_new_york(row.at) == today for row in rows)
+    return sum(kind == StepKind.ENTRY and day_in_new_york(at) == today for kind, at in steps)
 
 
 def _details(step: Step, contracts: tuple[ChosenContract, ...]) -> str:

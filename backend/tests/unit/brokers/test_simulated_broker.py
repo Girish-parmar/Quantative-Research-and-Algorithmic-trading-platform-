@@ -195,11 +195,14 @@ async def test_repeated_reversed_and_late_messages() -> None:
 async def test_messages_keep_coming_while_someone_listens() -> None:
     desk = Desk()
     stream = desk.broker.updates(ACCOUNT)
+    assert await anext(stream) is None
     waiting = asyncio.ensure_future(anext(stream))
     await asyncio.sleep(0.01)
     one = order((ACME, 1), limit="101")
     await desk.broker.submit(one, one.id)
-    assert (await asyncio.wait_for(waiting, 5)).order.client_order_id == one.id
+    update = await asyncio.wait_for(waiting, 5)
+    assert update is not None
+    assert update.order.client_order_id == one.id
     desk.broker.faults.down = True
     with pytest.raises(BrokerDownError):
         await anext(stream)

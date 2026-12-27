@@ -151,15 +151,25 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-143 | 2026-12-27 | T060 | Prices of the legs of a combined simulated order may be at most 60 seconds apart (my choice). An error message is never counted as "the order does not exist". | Old prices would allow fills that never could happen. |
 | D-144 | 2026-12-27 | T060 | Room for cancels and exits is kept in the call limit. They are also tried while other calls are paused after five failures. | An exit must not wait for a normal call. |
 | D-145 | 2026-12-27 | T060 | A broker is asked before a login is saved. The database itself refuses any mode but paper. After a lockout the login is deleted. | A live account cannot be connected, also not by a mistake in the code. |
-| D-146 | T061 | An order is saved as "submitting" before it is sent. After a stop in between, the broker is asked. It is never sent again. | Safer than sending twice. |
-| D-147 | T061 | "Not received" needs two clear answers of the broker, at least 10 seconds apart. No answer is not a "no" (my choice). | One early "no" can be wrong. |
-| D-148 | T061 | New entries need a clean comparison with the broker that is not older than 15 minutes. A lost connection, an unclear order or a trade missing from the ledger also stops them. Exits stay possible (my choice of 15 minutes). | Unknown state means no new risk. |
-| D-149 | T061 | The comparison runs every 5 minutes, and every minute after a difference. It looks up to three times, 2 seconds apart, before the alarm. | A trade can happen between two questions. |
-| D-150 | T061 | Cash may differ by 1 dollar, plus 1 dollar for each trade whose fees are not known yet (my choice). | Small rounding is no alarm. |
-| D-151 | T061 | An order that we count as ended, but that is open at the broker, is reported and cancelled there. | Nobody waits for it, so it must not be filled later. |
-| D-152 | T061 | The web app only saves the wish to cancel or approve. The trading process does it at its next turn. | Only one process talks to the broker about orders. |
-| D-153 | T061 | The price of a sent order is never changed. A new price needs a cancel and a new order with a new risk decision. | Every price that reaches a broker was checked by risk. |
-| D-154 | T061 | An owner's approval counts for 5 minutes, and risk decides again after it. It applies to live orders only, which cannot be saved yet. | Prices change while a person reads. |
+| D-146 | 2026-12-27 | T061 | An order is saved as "submitting" before it is sent. After a stop in between, the broker is asked. It is never sent again. | Safer than sending twice. |
+| D-147 | 2026-12-27 | T061 | "Not received" needs two clear answers of the broker, at least 10 seconds apart. No answer is not a "no" (my choice). | One early "no" can be wrong. |
+| D-148 | 2026-12-27 | T061 | New entries need a clean comparison with the broker that is not older than 15 minutes. A lost connection, an unclear order or a trade missing from the ledger also stops them. Exits stay possible (my choice of 15 minutes). | Unknown state means no new risk. |
+| D-149 | 2026-12-27 | T061 | The comparison runs every 5 minutes, and every minute after a difference. It looks up to three times, 2 seconds apart, before the alarm. | A trade can happen between two questions. |
+| D-150 | 2026-12-27 | T061 | Cash may differ by 1 dollar, plus 1 dollar for each trade whose fees are not known yet (my choice). | Small rounding is no alarm. |
+| D-151 | 2026-12-27 | T061 | An order that we count as ended, but that is open at the broker, is reported and cancelled there. | Nobody waits for it, so it must not be filled later. |
+| D-152 | 2026-12-27 | T061 | The web app only saves the wish to cancel or approve. The trading process does it at its next turn. | Only one process talks to the broker about orders. |
+| D-153 | 2026-12-27 | T061 | The price of a sent order is never changed. A new price needs a cancel and a new order with a new risk decision. | Every price that reaches a broker was checked by risk. |
+| D-154 | 2026-12-27 | T061 | An owner's approval counts for 5 minutes, and risk decides again after it. It applies to live orders only, which cannot be saved yet. | Prices change while a person reads. |
+| D-155 | 2026-12-27 | T062 | A strategy is put on an account as a "deployment" with an amount of money. Its size is worked out from the smaller of that amount and the account. | Two strategies on one account do not both count all the money. Risk still checks the whole account. |
+| D-156 | 2026-12-27 | T062 | Backtest, replay and paper use the same `Engine`. Only what is around it (prices, clock, broker, storage) changes. | A backtest that uses other code proves nothing about trading. A test compares every order. |
+| D-157 | 2026-12-27 | T062 | The ID of a step becomes the ID of its order. Unfinished steps are taken up again after a restart if they are at most one minute old. | A second try finds the first order. An older entry would use an old reason. |
+| D-158 | 2026-12-27 | T062 | The engine looks at the rules every 5 seconds. An entry waits 60 seconds, an exit 15 seconds and is then priced again. (my choice) | Exits matter more than a good price. Every new price still has to pass risk. |
+| D-159 | 2026-12-27 | T062 | After exits that fail, the pause doubles from 15 seconds to 5 minutes. After the third one a person is told. (my choice) | Repeating an order that is refused does not help, and hides the problem. |
+| D-160 | 2026-12-27 | T062 | While a trade is not in the ledger yet, its position gets no new order and the account no new entry. | A second sale would make a short position. |
+| D-161 | 2026-12-27 | T062 | A part to close is rounded up, a part to add is rounded down. A roll has at most 4 legs in one order. | Closing protects, adding does not. Four legs is the most that both brokers are planned with (to be checked in T064 and T065). |
+| D-162 | 2026-12-27 | T062 | Shares that come from an assignment are closed in their own order, short positions first. | Shares and options have different multipliers, and a short position has the larger risk. |
+| D-163 | 2026-12-27 | T062 | Each account has its own trading process and a lock in the database. If the lock is lost, the process ends and is started again. | Two processes on one account could trade twice. One broken account does not stop another. |
+| D-164 | 2026-12-27 | T062 | After every new connection to a broker the records are compared before new entries, also right after a restart. | Something can happen while nobody listens. |
 
 ## Library licences
 

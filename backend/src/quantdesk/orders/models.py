@@ -13,6 +13,16 @@ from quantdesk.orders.lifecycle import FINAL
 
 
 @dataclass(frozen=True, slots=True)
+class Seen:
+    """The market when the order was made. Its real price is compared with it later."""
+
+    bid: Decimal
+    ask: Decimal
+    daily_volume: Decimal | None = None
+    daily_volatility: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SavedOrder:
     intent: OrderIntent
     """With the approved quantities, as soon as risk has decided."""
@@ -35,6 +45,8 @@ class SavedOrder:
     cancel_told_at: datetime | None = None
     approved_by: UUID | None = None
     """The person who agreed, if one had to."""
+    seen: Seen | None = None
+    """Only for an order with one leg."""
 
     @property
     def id(self) -> str:

@@ -103,7 +103,10 @@ class Bench(ABC):
         async with asyncio.timeout(5):
             stream = self.broker.updates(ACCOUNT)
             try:
+                assert await anext(stream) is None  # connected
                 async for update in stream:
+                    if update is None:
+                        continue
                     found.append(update)
                     if len(found) >= count:
                         break

@@ -111,6 +111,11 @@ class Evaluator:
             raise StrategyError("The prices do not belong to this strategy and this moment.")
         if moment.emergency >= Emergency.FLATTEN:
             return Outcome((), ("The emergency module closes everything. The strategy does nothing.",))
+        if moment.leave:
+            leaving = [
+                _leave(StepKind.EXIT, h, None, moment.leave, past) for h in moment.holdings if not h.busy
+            ]
+            return Outcome(tuple(leaving), ())
         notes: list[str] = []
         everything = await self._universal(ready, moment, views[0], notes)
         if everything is not None and everything.met:
@@ -199,8 +204,14 @@ class Evaluator:
         room = ready.document.limits.max_entries_per_day - past.entries_today
         steps: list[Step] = []
         taken = {(item.set_id, item.instrument_id) for item in moment.holdings} | moment.entering
+        if moment.without_price:
+            notes.append(f"No new entries in {len(moment.without_price)} instruments without a fresh price.")
         for rules in ready.sets:
-            free = [views[i] for i in ready.instrument_ids if (rules.rule.id, i) not in taken]
+            free = [
+                views[i]
+                for i in ready.instrument_ids
+                if (rules.rule.id, i) not in taken and i not in moment.without_price
+            ]
             if not free:
                 continue
             for answer in await self._engine(moment, None).answer(rules.entry, free):

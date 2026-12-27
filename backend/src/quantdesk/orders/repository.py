@@ -28,9 +28,10 @@ from quantdesk.core.database import Base, Database
 from quantdesk.core.domain import Fill, OrderIntent, OrderState, Purpose, Side
 from quantdesk.orders.errors import OrderStateError, RecordsDifferError
 from quantdesk.orders.lifecycle import FINAL
-from quantdesk.orders.models import Check, Finding, Message, OrderEvent, SavedOrder
+from quantdesk.orders.models import Check, Finding, Message, OrderEvent, SavedOrder, Seen
 from quantdesk.orders.ports import Edit
 
+_SEEN = TypeAdapter(Seen)
 _INTENT = TypeAdapter(OrderIntent)
 _FINDINGS = TypeAdapter(tuple[Finding, ...])
 _TIME = DateTime(timezone=True)
@@ -65,6 +66,7 @@ class OrderRow(Base):
     cancel_asked: Mapped[bool] = mapped_column(Boolean)
     cancel_told_at: Mapped[datetime | None] = mapped_column(_TIME)
     approved_by: Mapped[UUID | None] = mapped_column(Uuid)
+    seen: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class OrderEventRow(Base):
@@ -128,6 +130,7 @@ def _values(order: SavedOrder) -> dict[str, object]:
         "cancel_asked": order.cancel_asked,
         "cancel_told_at": order.cancel_told_at,
         "approved_by": order.approved_by,
+        "seen": order.seen and _SEEN.dump_python(order.seen, mode="json"),
     }
 
 
@@ -148,6 +151,7 @@ def _order(row: OrderRow) -> SavedOrder:
         cancel_asked=row.cancel_asked,
         cancel_told_at=row.cancel_told_at,
         approved_by=row.approved_by,
+        seen=_SEEN.validate_python(row.seen) if row.seen else None,
     )
 
 
@@ -184,6 +188,13 @@ def traded(order: SavedOrder, fills: Sequence[Fill]) -> tuple[Decimal, ...]:
         sum((f.quantity for f in fills if f.instrument_id == leg.instrument_id), Decimal(0))
         for leg in order.intent.legs
     )
+
+
+def _unsettled(orders: Sequence[SavedOrder], known: Sequence[Fill]) -> frozenset[str]:
+    by_order: dict[str, list[Fill]] = {}
+    for fill in known:
+        by_order.setdefault(fill.client_order_id, []).append(fill)
+    return frozenset(o.id for o in orders if traded(o, by_order.get(o.id, [])) != o.done)
 
 
 def own_event(before: SavedOrder | None, order: SavedOrder) -> OrderEvent | None:
@@ -295,6 +306,19 @@ class SavedOrders:
         async with self._database.transaction() as session:
             return [_order(row) for row in await session.scalars(query)]
 
+    async def of_strategy(self, account_id: UUID, version_id: UUID, limit: int) -> list[SavedOrder]:
+        query = select(OrderRow).where(
+            OrderRow.account_id == account_id, OrderRow.strategy_version_id == version_id
+        )
+        query = query.order_by(OrderRow.created_at.desc(), OrderRow.client_order_id).limit(limit)
+        async with self._database.transaction() as session:
+            return [_order(row) for row in await session.scalars(query)][::-1]
+
+    async def fills(self, client_order_id: str) -> list[Fill]:
+        query = select(FillRow).where(FillRow.client_order_id == client_order_id).order_by(FillRow.filled_at)
+        async with self._database.transaction() as session:
+            return [_fill(row) for row in await session.scalars(query)]
+
     async def story(self, client_order_id: str) -> list[OrderEvent]:
         query = select(OrderEventRow).where(OrderEventRow.client_order_id == client_order_id)
         async with self._database.transaction() as session:
@@ -316,6 +340,15 @@ class SavedOrders:
         query = select(func.count()).select_from(OrderRow).where(*conditions)  # type: ignore[arg-type]
         async with self._database.transaction() as session:
             return await session.scalar(query) or 0
+
+    async def unsettled(self, account_id: UUID, since: datetime) -> frozenset[str]:
+        query = select(OrderRow).where(OrderRow.account_id == account_id, OrderRow.updated_at >= since)
+        async with self._database.transaction() as session:
+            orders = [_order(row) for row in await session.scalars(query)]
+            known = select(FillRow).where(
+                FillRow.client_order_id.in_([order.id for order in orders if order.filled]), FillRow.in_ledger
+            )
+            return _unsettled(orders, [_fill(row) for row in await session.scalars(known)])
 
     async def not_in_ledger(self, account_id: UUID) -> list[tuple[SavedOrder, Fill]]:
         query = (
@@ -415,6 +448,17 @@ class OrdersInMemory:
     async def newest(self, account_id: UUID, limit: int) -> list[SavedOrder]:
         return sorted(self._of(account_id), key=lambda o: o.created_at, reverse=True)[:limit]
 
+    async def of_strategy(self, account_id: UUID, version_id: UUID, limit: int) -> list[SavedOrder]:
+        mine = [
+            order
+            for order in self._orders.values()
+            if (order.intent.account_id, order.intent.strategy_version_id) == (account_id, version_id)
+        ]
+        return mine[-limit:]
+
+    async def fills(self, client_order_id: str) -> list[Fill]:
+        return [fill for fill in self._fills.values() if fill.client_order_id == client_order_id]
+
     async def story(self, client_order_id: str) -> list[OrderEvent]:
         found = self._story.get(client_order_id, {}).values()
         return sorted(found, key=lambda event: (event.at, event.event_id))
@@ -431,6 +475,15 @@ class OrdersInMemory:
             and order.intent.purpose == Purpose.ENTRY
             and order.intent.strategy_version_id == strategy_version_id
         )
+
+    async def unsettled(self, account_id: UUID, since: datetime) -> frozenset[str]:
+        orders = [
+            order
+            for order in self._orders.values()
+            if order.intent.account_id == account_id and order.updated_at >= since
+        ]
+        known = [fill for key, fill in self._fills.items() if key not in self._waiting]
+        return _unsettled(orders, known)
 
     async def not_in_ledger(self, account_id: UUID) -> list[tuple[SavedOrder, Fill]]:
         found = [self._fills[key] for key in self._waiting if key[0] == account_id]

@@ -32,6 +32,9 @@ from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.costs.service import CostService
+from quantdesk.execution.engine import Engine, EngineParts
+from quantdesk.execution.models import Held, Trades
+from quantdesk.execution.service import OrderPlanner
 from quantdesk.features.service import FeatureService
 from quantdesk.history.models import Adjustment, Columns
 from quantdesk.history.ports import HistorySource
@@ -44,6 +47,7 @@ from quantdesk.indicators.service import IndicatorService
 from quantdesk.instruments.models import Instrument, Kind, Source
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
+from quantdesk.livedata.aggregator import LIVE_TIMEFRAMES
 from quantdesk.livedata.models import PriceStatus
 from quantdesk.livedata.ports import PriceSource
 from quantdesk.livedata.service import LiveDataService
@@ -59,8 +63,11 @@ from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.orders.repository import SavedOrders
 from quantdesk.orders.service import OrderParts, OrderService
 from quantdesk.parameters.service import ParameterService
+from quantdesk.performance.models import Trade
 from quantdesk.performance.service import PerformanceService
+from quantdesk.performance.trades import find_trades
 from quantdesk.portfolio.models import Mark
+from quantdesk.portfolio.ports import PortfolioReader
 from quantdesk.portfolio.service import PortfolioService
 from quantdesk.risk.models import Facts, units_of
 from quantdesk.risk.repository import SavedDecisions
@@ -68,6 +75,7 @@ from quantdesk.risk.service import RiskEngine, RiskService
 from quantdesk.scanner.conditions import MeasureValue, View
 from quantdesk.scanner.service import ScannerService
 from quantdesk.settings.service import SettingsService
+from quantdesk.sizing.service import SizingService
 from quantdesk.slippage.errors import IlliquidError
 from quantdesk.slippage.liquidity import Limits, check_liquidity
 from quantdesk.slippage.models import START_K, Market, SquareRootImpact, expected_price
@@ -75,7 +83,7 @@ from quantdesk.slippage.service import SlippageService
 from quantdesk.strategies.compiler import Compiler
 from quantdesk.strategies.evaluator import Evaluator
 from quantdesk.strategies.lifecycle import State
-from quantdesk.strategies.models import OptionQuote
+from quantdesk.strategies.models import Emergency, OptionQuote, Run
 from quantdesk.strategies.repository import SavedActions
 from quantdesk.strategies.service import StrategyRunner, StrategyService
 from quantdesk.users.service import UserService
@@ -207,7 +215,9 @@ class StoredBars:
         instruments: InstrumentService,
         calendar: TradingCalendar,
         events: MarketEventService,
+        livedata: LiveDataService,
     ) -> None:
+        self._livedata = livedata
         self._history = history
         self._instruments = instruments
         self._calendar = calendar
@@ -237,6 +247,8 @@ class StoredBars:
         for instrument_id in instrument_ids:
             view = View(instrument_id, as_of, Bars.of([]), source, prices)
             item, columns = known.get(instrument_id), found.get(instrument_id)
+            if item is not None and timeframe in LIVE_TIMEFRAMES:
+                columns = await self._with_live(instrument_id, timeframe, columns, first, as_of)
             if item is None:
                 view = replace(view, problem="this instrument is not known")
             elif item.kind is Kind.FUTURE:
@@ -247,6 +259,27 @@ class StoredBars:
                 view = replace(view, bars=_after_split(columns, own), behind=behind)
             views.append(view)
         return views
+
+    async def _with_live(
+        self,
+        instrument_id: UUID,
+        timeframe: Timeframe,
+        saved: Columns | None,
+        first: datetime,
+        as_of: datetime,
+    ) -> Columns | None:
+        """Adds the bars of today that were built from live prices, after the last saved one."""
+        length = timeframe.length or timedelta(0)
+        start = first if saved is None else datetime.fromtimestamp(saved.start[-1], UTC) + length
+        new = await self._livedata.bars(instrument_id, timeframe, start, as_of, as_of=as_of)
+        if not new:
+            return saved
+        live = Bars.of(new)
+        lines = (live.time, live.open, live.high, live.low, live.close, live.volume)
+        if saved is None:
+            return Columns(*lines)
+        old = (saved.start, saved.open, saved.high, saved.low, saved.close, saved.volume)
+        return Columns(*(np.concatenate(pair) for pair in zip(old, lines, strict=True)))
 
     def _finished(self, timeframe: Timeframe, count: int, as_of: datetime) -> list[float]:
         """When each finished bar began. A tenth more than asked, because single bars can be missing."""
@@ -515,6 +548,9 @@ class LiveFacts:
             found[item.id] = Facts(item, bid, ask, price.priced_at, volume)
         return found
 
+    async def daily_volatility(self, instrument_id: UUID, as_of: datetime) -> Decimal | None:
+        return (await self._daily.of(instrument_id, as_of)).volatility
+
     async def fees_per_unit(self, intent: OrderIntent, as_of: datetime) -> Decimal | None:
         limit = intent.limit_price
         if limit is None:
@@ -535,8 +571,59 @@ class LiveFacts:
         return self._costs.total(orders) / units_of(intent.legs)
 
 
+class LedgerTrades:
+    """Lets the engine see the trades of a strategy. The ledger is the only source of them."""
+
+    def __init__(self, books: PortfolioReader) -> None:
+        self._books = books
+        self._known: dict[UUID, tuple[int, list[Trade]]] = {}
+
+    async def of(self, run: Run, since: datetime) -> Trades:
+        mine = [t for t in await self._all(run.account_id) if t.strategy_version_id == run.version_id]
+        return Trades(
+            held=tuple(
+                Held(
+                    trade.entry_id,
+                    trade.opened_at,
+                    {item: quantity for item, quantity in trade.held.items() if quantity},
+                    trade.money,
+                    max(abs(moment.money) for moment in trade.moments),
+                )
+                for trade in mine
+                if trade.closed_at is None and trade.entry_id is not None
+            ),
+            results=tuple(
+                trade.money for trade in mine if trade.closed_at is not None and trade.opened_at >= since
+            ),
+        )
+
+    async def _all(self, account_id: UUID) -> list[Trade]:
+        newest = await self._books.history(account_id, newest=1)
+        number = newest[-1].number if newest else 0
+        if account_id not in self._known or self._known[account_id][0] != number:
+            history = await self._books.history(account_id)
+            self._known[account_id] = (history[-1].number if history else 0, find_trades(history))
+        return self._known[account_id][1]
+
+
+class LiveList:
+    """Asks for live prices of what the strategies look at."""
+
+    def __init__(self, livedata: LiveDataService) -> None:
+        self._livedata = livedata
+
+    async def watch(self, instrument_ids: Sequence[UUID]) -> None:
+        known = {item.instrument_id for item in await self._livedata.prices()}
+        for instrument_id in instrument_ids:
+            if instrument_id not in known:
+                await self._livedata.watch(instrument_id)
+
+
 class NoEmergency:
     """Until the emergency module exists (T063)."""
+
+    async def level(self, account_id: UUID) -> Emergency:
+        return Emergency.NONE
 
     async def blocks(self, account_id: UUID) -> tuple[str, ...]:
         return ()
@@ -594,6 +681,7 @@ class Container:
     daily: DailyFacts
     brokers: BrokerService
     orders: OrderService
+    engine: Engine
     notifications: NotificationService
     operations: OperationsService
 
@@ -634,16 +722,19 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         market_events,
         EntrySize(settings.order_limits),
     )
-    bars = StoredBars(history, instruments, calendar, market_events)
-    measures = KnownMeasures(volatility, options_analytics)
-    evaluator = Evaluator(indicators, measures, StrategyEvents(market_events))
-    runner = StrategyRunner(evaluator, bars, NoOptionQuotes(), SavedActions(database))
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
     alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
     minutes = RecentMinutes(alpaca, instruments, clock)
     livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
+    bars = StoredBars(history, instruments, calendar, market_events, livedata)
+    measures = KnownMeasures(volatility, options_analytics)
+    evaluator = Evaluator(indicators, measures, StrategyEvents(market_events))
+    runner = StrategyRunner(evaluator, bars, NoOptionQuotes(), SavedActions(database))
+    strategies = StrategyService(
+        database, clock, Compiler(indicators, measures, instruments), runner, indicators, NoEvidence()
+    )
     portfolio = PortfolioService(database, clock, instruments, LiveMarks(livedata))
     costs, daily = CostService.load(), DailyFacts(bars, history)
     brokers = BrokerService(
@@ -659,16 +750,35 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         clock,
     )
     ask = settings.risk_limits.live.require_approval_per_order
+    facts, emergency = LiveFacts(livedata, instruments, daily, costs, brokers), NoEmergency()
+    slippage = SlippageService(database, instruments, settings.order_limits)
     orders = OrderService(
         OrderParts(
             SavedOrders(database),
             brokers,
             risk,
             portfolio,
-            LiveFacts(livedata, instruments, daily, costs, brokers),
-            NoEmergency(),
+            facts,
+            emergency,
             clock,
             ask_owner=lambda intent: ask and intent.mode is Mode.LIVE,
+        )
+    )
+    engine = Engine(
+        EngineParts(
+            strategies,
+            SavedActions(database),
+            orders,
+            LedgerTrades(portfolio),
+            portfolio,
+            facts,
+            emergency,
+            OrderPlanner(SizingService(), facts, settings.order_limits, settings.risk_limits),
+            calendar,
+            clock,
+            max_price_age,
+            LiveList(livedata),
+            slippage,
         )
     )
     health = HealthChecks(database, redis, bus, clock, settings.operations)
@@ -692,7 +802,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         max_price_age=max_price_age,
         livedata=livedata,
         costs=costs,
-        slippage=SlippageService(database, instruments, settings.order_limits),
+        slippage=slippage,
         price_source=None,
         http=http,
         parameters=ParameterService(database, clock),
@@ -700,14 +810,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         indicators=indicators,
         options_analytics=options_analytics,
         scanner=ScannerService(database, clock, bars, indicators, measures),
-        strategies=StrategyService(
-            database,
-            clock,
-            Compiler(indicators, measures, instruments),
-            runner,
-            indicators,
-            NoEvidence(),
-        ),
+        strategies=strategies,
         portfolio=portfolio,
         performance=PerformanceService(
             database, clock, calendar, portfolio, instruments, MinutePrices(livedata, clock)
@@ -715,6 +818,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         daily=daily,
         brokers=brokers,
         orders=orders,
+        engine=engine,
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),

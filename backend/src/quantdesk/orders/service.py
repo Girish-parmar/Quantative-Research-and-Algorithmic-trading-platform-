@@ -17,7 +17,7 @@ from quantdesk.core.errors import AppError, ErrorCode, OrderError
 from quantdesk.core.retry import retry_read
 from quantdesk.orders.errors import OrderStateError, RecordsDifferError
 from quantdesk.orders.lifecycle import AT_BROKER, after, contradicts, move
-from quantdesk.orders.models import Check, Finding, Message, OrderEvent, Problem, SavedOrder
+from quantdesk.orders.models import Check, Finding, Message, OrderEvent, Problem, SavedOrder, Seen
 from quantdesk.orders.ports import Books, MarketFacts, OrderStore, Safety
 from quantdesk.orders.reconcile import Ours, Theirs, compare
 from quantdesk.orders.router import OrderRouter
@@ -46,6 +46,7 @@ _CHECK_TOO_OLD = timedelta(minutes=15)
 _CHECK_AGAIN = timedelta(minutes=1)
 _SETTLE_SECONDS = 2
 _MORE_LOOKS = 2
+_LONG_AGO = timedelta(days=7)
 _FIRST_LOOK_BACK = timedelta(days=7)
 _OVERLAP = timedelta(hours=1)
 _READ_SECONDS = 20
@@ -103,7 +104,7 @@ class AccountSnapshot:
             orders_last_minute=await self._store.sent_since(account_id, as_of - timedelta(minutes=1)),
             entries_today=await self._store.entries_since(account_id, intent.strategy_version_id, midnight),
             fees_per_unit=await self._market.fees_per_unit(intent, as_of),
-            blocked=await self._blocked(account_id, as_of),
+            blocked=await self.blocked(account_id, as_of),
             planned_loss=self._planned_loss,
         )
 
@@ -125,7 +126,8 @@ class AccountSnapshot:
             start = max(saved[0][1], value.deposits)  # its first day
         return start, max([value.equity, value.deposits, *(equity for _, equity in saved)])
 
-    async def _blocked(self, account_id: UUID, now: datetime) -> tuple[str, ...]:
+    async def blocked(self, account_id: UUID, now: datetime) -> tuple[str, ...]:
+        """Why nothing new may begin on this account now."""
         found = list(await self._safety.blocks(account_id))
         check = await self._store.last_check(account_id)
         if check is None:
@@ -134,7 +136,7 @@ class AccountSnapshot:
             found.append("The records and the broker do not agree.")
         elif now - check.at > _CHECK_TOO_OLD:
             found.append("The last comparison with the broker is too old.")
-        if await self._store.not_in_ledger(account_id):
+        if await self._store.unsettled(account_id, now - _LONG_AGO):
             found.append("A trade is not in the ledger yet.")
         return tuple(found)
 
@@ -174,11 +176,16 @@ class OrderService:
     # ---- sending ----
 
     async def place(
-        self, intent: OrderIntent, *, entry_id: UUID | None = None, planned_loss: Decimal | None = None
+        self,
+        intent: OrderIntent,
+        *,
+        entry_id: UUID | None = None,
+        planned_loss: Decimal | None = None,
+        seen: Seen | None = None,
     ) -> SavedOrder:
         """The same intent is one order, however often it is placed. It goes on where it stopped."""
         now = self._clock.now()
-        new = SavedOrder(intent, S.CREATED, now, now, entry_id=entry_id, planned_loss=planned_loss)
+        new = SavedOrder(intent, S.CREATED, now, now, entry_id=entry_id, planned_loss=planned_loss, seen=seen)
         order = await self._store.add(new)
         if order.state not in {S.CREATED, S.APPROVED} or order.cancel_asked:
             return order
@@ -187,7 +194,7 @@ class OrderService:
     async def _decide(self, order: SavedOrder) -> SavedOrder:
         parts = self._parts
         await self.record_fills(order.intent.account_id)
-        reader = AccountSnapshot(parts.store, parts.books, parts.market, parts.safety, order.planned_loss)
+        reader = self._reader(order.planned_loss)
         decision, approved = await parts.risk.decide(order.intent, reader)
         if approved is None:
             reason = " ".join(result.reason for result in decision.results if result.reason)
@@ -208,6 +215,14 @@ class OrderService:
             return await self._change(
                 order.id, lambda now, _: self._refused(now, reason) if now.state in _NOT_SENT else now
             )
+
+    def _reader(self, planned_loss: Decimal | None = None) -> AccountSnapshot:
+        parts = self._parts
+        return AccountSnapshot(parts.store, parts.books, parts.market, parts.safety, planned_loss)
+
+    async def blocked(self, account_id: UUID) -> tuple[str, ...]:
+        """Why no new position may begin now."""
+        return await self._reader().blocked(account_id, self._clock.now())
 
     def _refused(self, order: SavedOrder, reason: str) -> SavedOrder:
         moment = self._clock.now()
@@ -485,6 +500,16 @@ class OrderService:
 
     async def newest(self, account_id: UUID, limit: int = 100) -> list[SavedOrder]:
         return await self._store.newest(account_id, limit)
+
+    async def of_strategy(self, account_id: UUID, version_id: UUID, limit: int = 200) -> list[SavedOrder]:
+        return await self._store.of_strategy(account_id, version_id, limit)
+
+    async def unsettled(self, account_id: UUID) -> frozenset[str]:
+        """Orders whose trades are not in the ledger yet. Their positions are not known for sure."""
+        return await self._store.unsettled(account_id, self._clock.now() - _LONG_AGO)
+
+    async def fills(self, client_order_id: str) -> list[Fill]:
+        return await self._store.fills(client_order_id)
 
     async def story(self, client_order_id: str) -> list[OrderEvent]:
         await self.get(client_order_id)

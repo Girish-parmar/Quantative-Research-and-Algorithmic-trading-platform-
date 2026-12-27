@@ -7,7 +7,7 @@ from uuid import UUID
 from quantdesk.core.errors import ErrorCode
 from quantdesk.notifications.models import Severity
 
-PROCESSES = ("api", "scheduler", "marketdata")
+PROCESSES = ("api", "scheduler", "marketdata", "trader")
 """Processes that must always run. Each new one is added here."""
 
 

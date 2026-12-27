@@ -343,7 +343,7 @@ async def test_the_owner_sees_health_errors_and_backups(container: Container, ow
         client.cookies.set("__Host-session", await sign_in(container, owner))
         health = (await client.get("/api/v1/operations/health")).json()
         running = {p["name"]: p["running"] for p in health["processes"]}
-        assert running == {"api": True, "scheduler": False, "marketdata": False}
+        assert running == {"api": True, "scheduler": False, "marketdata": False, "trader": False}
         assert health["versions"]["postgresql"].startswith("17")
         assert health["ok"] is False
         assert (await client.get("/api/v1/operations/errors")).json()[0]["count"] == 1

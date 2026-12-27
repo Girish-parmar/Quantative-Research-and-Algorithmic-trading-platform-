@@ -322,8 +322,10 @@ class SimulatedBroker:
         async with self._open(account_id) as books:
             return [u.fill for u in books.updates if u.fill and u.fill.filled_at >= since]
 
-    async def updates(self, account_id: UUID) -> AsyncGenerator[BrokerUpdate]:
+    async def updates(self, account_id: UUID) -> AsyncGenerator[BrokerUpdate | None]:
         """Starts with the kept messages, so whoever listens must ignore what it knows."""
+        last, found = await self.waiting(account_id, 0)
+        yield None
         last = 0
         while True:
             last, found = await self.waiting(account_id, last)

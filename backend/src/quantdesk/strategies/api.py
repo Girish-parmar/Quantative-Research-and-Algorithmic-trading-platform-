@@ -1,15 +1,16 @@
 """Routes for strategies. None of them can place an order or turn on live trading."""
 
 from datetime import datetime
-from typing import Annotated, Any, cast
+from decimal import Decimal
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from quantdesk.core.domain import Permission, Principal, requires
+from quantdesk.core.domain import Mode, Permission, Principal, requires
 from quantdesk.strategies.lifecycle import State, StateChange
-from quantdesk.strategies.models import Version
+from quantdesk.strategies.models import Deployment, Stage, Version
 from quantdesk.strategies.python_api import PythonStrategy
 from quantdesk.strategies.service import StrategyService
 
@@ -29,6 +30,32 @@ class StateBody(_Body):
     state: State
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     evidence_id: UUID | None = None
+
+
+class DeployBody(_Body):
+    version_id: UUID
+    account_id: UUID
+    capital: Annotated[Decimal, Field(gt=0, le=1_000_000_000, allow_inf_nan=False)]
+    values: dict[str, bool | int | float | str] = Field(default={}, max_length=50)
+
+
+class StageBody(_Body):
+    stage: Literal["running", "paused", "closing"]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class DeploymentView(BaseModel):
+    id: UUID
+    version_id: UUID
+    account_id: UUID
+    mode: Mode
+    capital: Decimal
+    values: dict[str, Any]
+    stage: Stage
+    reason: str
+    created_by: UUID
+    created_at: datetime
+    changed_at: datetime
 
 
 class VersionView(BaseModel):
@@ -78,6 +105,22 @@ def _state(item: StateChange) -> StateView:
         changed_at=item.changed_at,
         reason=item.reason,
         evidence_id=item.evidence_id,
+    )
+
+
+def _deployment(item: Deployment) -> DeploymentView:
+    return DeploymentView(
+        id=item.id,
+        version_id=item.version_id,
+        account_id=item.account_id,
+        mode=item.mode,
+        capital=item.capital,
+        values=dict(item.values),
+        stage=item.stage,
+        reason=item.reason,
+        created_by=item.created_by,
+        created_at=item.created_at,
+        changed_at=item.changed_at,
     )
 
 
@@ -132,5 +175,28 @@ def strategies_router(service: StrategyService) -> APIRouter:
             version_id, body.state, by=_person(request), reason=body.reason, evidence_id=body.evidence_id
         )
         return _state(change)
+
+    @router.post("/deployments")
+    @requires(Permission.TRADE)
+    async def deploy(
+        body: DeployBody,
+        request: Request,
+        key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=60)],
+    ) -> DeploymentView:
+        person = _person(request)
+        item = await service.deploy(
+            body.version_id, body.account_id, body.capital, body.values, by=person, key=f"{person}/{key}"
+        )
+        return _deployment(item)
+
+    @router.get("/deployments")
+    @requires(Permission.VIEW)
+    async def deployments(account_id: UUID) -> list[DeploymentView]:
+        return [_deployment(item) for item in await service.deployments(account_id)]
+
+    @router.post("/deployments/{deployment_id}/stage")
+    @requires(Permission.TRADE)
+    async def set_stage(deployment_id: UUID, body: StageBody) -> DeploymentView:
+        return _deployment(await service.set_stage(deployment_id, Stage(body.stage), body.reason))
 
     return router

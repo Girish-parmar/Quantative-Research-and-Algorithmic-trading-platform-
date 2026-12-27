@@ -69,6 +69,38 @@ class Run:
     mode: Mode
 
 
+class Stage(StrEnum):
+    RUNNING = "running"
+    PAUSED = "paused"
+    """No new positions. The exits of the strategy go on."""
+    CLOSING = "closing"
+    """Everything is sold or bought back. Then it stops."""
+    STOPPED = "stopped"
+
+
+@dataclass(frozen=True, slots=True)
+class Deployment:
+    """One version that trades on one account."""
+
+    id: UUID
+    version_id: UUID
+    account_id: UUID
+    mode: Mode
+    capital: Decimal
+    """What the strategy may count with. Its result is a part of this amount."""
+    values: Mapping[str, object]
+    """For its parameters. What is missing has the value from the document."""
+    stage: Stage
+    reason: str
+    created_by: UUID
+    created_at: datetime
+    changed_at: datetime
+
+    @property
+    def run(self) -> Run:
+        return Run(self.version_id, self.account_id, self.mode)
+
+
 class Emergency(IntEnum):
     NONE = 0
     PAUSED = 1
@@ -104,6 +136,10 @@ class Moment:
     result: Decimal | None = Decimal(0)
     """Of the whole strategy, as a part of its capital. None if it is not known."""
     emergency: Emergency = Emergency.NONE
+    without_price: frozenset[UUID] = frozenset()
+    """Nothing can be ordered here now. A step for it would be used up for nothing."""
+    leave: str = ""
+    """Why every position has to be closed now. Empty means that the rules decide."""
 
 
 class StepKind(StrEnum):

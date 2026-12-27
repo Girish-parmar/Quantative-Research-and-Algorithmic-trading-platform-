@@ -2,12 +2,16 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
 
 from quantdesk.core.clock import Clock
 from quantdesk.core.database import Database
 from quantdesk.core.domain import Mode
 from quantdesk.core.errors import AppError, ErrorCode
+from quantdesk.core.ids import new_id
 from quantdesk.scanner.ports import BarReader
 from quantdesk.strategies.compiler import Compiler
 from quantdesk.strategies.errors import StrategyError
@@ -16,10 +20,12 @@ from quantdesk.strategies.lifecycle import NEEDS_EVIDENCE, State, StateChange, c
 from quantdesk.strategies.models import (
     Action,
     ChosenContract,
+    Deployment,
     Emergency,
     Moment,
     Ready,
     Run,
+    Stage,
     Step,
     StepKind,
     Version,
@@ -31,6 +37,12 @@ from quantdesk.strategies.schema import OptionLeg, Roll, read
 
 _RUNS = frozenset({State.PAPER, State.AWAITING_APPROVAL})
 _ONLY_EXITS = frozenset({State.PAUSED, State.RETIRED})
+_NEXT_STAGE = {
+    Stage.RUNNING: {Stage.PAUSED, Stage.CLOSING},
+    Stage.PAUSED: {Stage.RUNNING, Stage.CLOSING},
+    Stage.CLOSING: {Stage.STOPPED},
+    Stage.STOPPED: set[Stage](),
+}
 
 
 class StrategyRunner:
@@ -172,6 +184,74 @@ class StrategyService:
 
     # ---- acting ----
 
+    async def ready(self, version_id: UUID, values: Mapping[str, object]) -> Ready:
+        version = await self.get(version_id)
+        return await self.compiler.compile(version.document, version.instrument_ids, values)
+
+    async def deploy(
+        self,
+        version_id: UUID,
+        account_id: UUID,
+        capital: Decimal,
+        values: Mapping[str, object],
+        *,
+        by: UUID,
+        key: str,
+    ) -> Deployment:
+        """Let an approved version trade on a paper account. The same key never makes a second one."""
+        version = await self.get(version_id)
+        if version.state not in _RUNS:
+            raise StrategyError(
+                f"A version that is '{version.state}' cannot trade.", code=ErrorCode.INPUT_WRONG_STATE
+            )
+        await self.compiler.compile(version.document, version.instrument_ids, values)
+        now = self._clock.now()
+        new = Deployment(
+            new_id(),
+            version_id,
+            account_id,
+            Mode.PAPER,
+            capital,
+            dict(values),
+            Stage.RUNNING,
+            "",
+            by,
+            now,
+            now,
+        )
+        try:
+            async with self._database.transaction() as session:
+                saved = await StrategyRepository(session).deploy(new, key)
+        except IntegrityError:
+            raise StrategyError(
+                "This version already trades on this account, or the account does not exist.",
+                code=ErrorCode.INPUT_WRONG_STATE,
+            ) from None
+        if (saved.version_id, saved.account_id, saved.capital) != (version_id, account_id, capital):
+            raise StrategyError("This key was already used for something else.")
+        return saved
+
+    async def deployments(self, account_id: UUID, *, active: bool = False) -> list[Deployment]:
+        async with self._database.transaction() as session:
+            found = await StrategyRepository(session).deployments(account_id)
+        return [item for item in found if not active or item.stage is not Stage.STOPPED]
+
+    async def set_stage(self, deployment_id: UUID, new: Stage, reason: str) -> Deployment:
+        async with self._database.transaction() as session:
+            repository = StrategyRepository(session)
+            old = await repository.deployment(deployment_id)
+            if old is None:
+                raise StrategyError("This does not exist.", code=ErrorCode.INPUT_NOT_FOUND)
+            if new is old.stage:
+                return old
+            if new not in _NEXT_STAGE[old.stage]:
+                raise StrategyError(
+                    f"What is '{old.stage}' cannot become '{new}'.", code=ErrorCode.INPUT_WRONG_STATE
+                )
+            changed = replace(old, stage=new, reason=reason, changed_at=self._clock.now())
+            await repository.save_stage(changed)
+            return changed
+
     async def step(
         self, run: Run, moment: Moment, values: Mapping[str, object] | None = None
     ) -> tuple[tuple[Action, ...], tuple[str, ...]]:
@@ -185,5 +265,5 @@ class StrategyService:
             raise StrategyError(
                 f"A version that is '{version.state}' cannot trade.", code=ErrorCode.INPUT_WRONG_STATE
             )
-        ready = await self.compiler.compile(version.document, version.instrument_ids, values or {})
+        ready = await self.ready(run.version_id, values or {})
         return await self.runner.step(run, ready, moment)
