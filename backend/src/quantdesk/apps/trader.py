@@ -16,8 +16,10 @@ from uuid import UUID
 from quantdesk.apps.scheduler import Job, common_jobs, prepare, run
 from quantdesk.apps.wiring import Container
 from quantdesk.brokers.adapters.simulated import SimulatedBroker
+from quantdesk.brokers.ports import BrokerPort
 from quantdesk.core.domain import Quote
 from quantdesk.core.errors import ErrorCode, SystemProblem
+from quantdesk.emergency.models import Level
 from quantdesk.livedata.models import PriceStatus
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +53,8 @@ class Trader:
             if not self._compared:
                 await self._container.orders.reconcile(self._account_id)
                 self._compared = True
+            if await self._container.emergency.level(self._account_id) >= Level.CANCEL:
+                await self._container.orders.cancel_entries(self._account_id)  # the watchdog does it too
             await self._container.engine.cycle(self._account_id)
 
     async def listen(self) -> None:
@@ -82,20 +86,23 @@ class Trader:
         return heard
 
     async def _show_prices(self) -> None:
-        """The simulated broker fills orders at the live prices."""
-        broker = await self._container.brokers.of(self._account_id)
-        if not isinstance(broker, SimulatedBroker):
-            return
-        for item in await self._container.livedata.prices():
-            price = item.price
-            if price is None or item.status is not PriceStatus.FRESH:
-                continue
-            await broker.on_quote(
-                Quote(
-                    item.instrument_id, price.bid, price.ask, price.bid_size, price.ask_size,
-                    price.priced_at, price.priced_at,
-                )
-            )  # fmt: skip
+        await show_prices(self._container, await self._container.brokers.of(self._account_id))
+
+
+async def show_prices(container: Container, broker: BrokerPort) -> None:
+    """The simulated broker fills orders at the live prices. A real one has its own."""
+    if not isinstance(broker, SimulatedBroker):
+        return
+    for item in await container.livedata.prices():
+        price = item.price
+        if price is None or item.status is not PriceStatus.FRESH:
+            continue
+        await broker.on_quote(
+            Quote(
+                item.instrument_id, price.bid, price.ask, price.bid_size, price.ask_size,
+                price.priced_at, price.priced_at,
+            )
+        )  # fmt: skip
 
 
 def account_jobs(container: Container, trader: Trader, account_id: UUID) -> list[Job]:

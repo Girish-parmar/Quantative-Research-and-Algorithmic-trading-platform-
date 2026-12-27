@@ -107,10 +107,14 @@ class BrokerService:
                 raise BrokerLoginError(
                     "This broker connection was locked.", action="The owner must connect it again."
                 )
-            login = json.loads(await self._secrets.read(label(account_id)))
-            adapter = await self._builders[found.broker](account_id, login)
+            adapter = await self._builders[found.broker](account_id, await self.login(account_id))
             self._ready[account_id] = (found, adapter)
             return adapter
+
+    async def login(self, account_id: UUID) -> dict[str, str]:
+        """For the watchdog, which keeps its own encrypted copy."""
+        found: dict[str, str] = json.loads(await self._secrets.read(label(account_id)))
+        return found
 
     async def _connection(self, account_id: UUID) -> Connection:
         async with self._database.transaction() as session:

@@ -161,6 +161,7 @@ def settings(database_settings: DatabaseSettings, redis_settings: RedisSettings,
             "operations": {"backup_directory": tmp_path, "backups_kept": 2, "min_free_disk": 0.01},
             "history": {"directory": tmp_path / "history"},
             "brokers": {"directory": tmp_path / "brokers"},
+            "emergency": {"directory": tmp_path / "emergency"},
             **load_limits(),
         }
     )

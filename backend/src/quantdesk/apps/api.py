@@ -4,9 +4,10 @@ import argparse
 import asyncio
 import logging
 import os
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, cast
+from uuid import UUID
 
 import uvicorn
 from fastapi import Depends, FastAPI
@@ -25,6 +26,7 @@ from quantdesk.core.config import settings_from_environment
 from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.logging import configure_logging
+from quantdesk.emergency.api import emergency_router
 from quantdesk.history.api import history_router
 from quantdesk.indicators.api import indicators_router
 from quantdesk.instruments.api import instruments_router
@@ -56,6 +58,13 @@ async def _check_stores(container: Container) -> None:
         raise SystemProblem(
             "not ok", action="Look at the system health page or the log.", code=ErrorCode.SYSTEM_UNAVAILABLE
         ) from error
+
+
+def _connected(container: Container) -> Callable[[], Awaitable[list[UUID]]]:
+    async def accounts() -> list[UUID]:
+        return [item.account_id for item in await container.brokers.connections()]
+
+    return accounts
 
 
 def create_app(container: Container) -> FastAPI:
@@ -95,6 +104,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(strategies_router(container.strategies))
     app.include_router(brokers_router(container.brokers))
     app.include_router(orders_router(container.orders))
+    app.include_router(emergency_router(container.emergency, _connected(container)))
     app.include_router(portfolio_router(container.portfolio, container.clock))
     app.include_router(performance_router(container.performance))
     settings = container.settings

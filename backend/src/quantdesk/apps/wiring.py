@@ -1,6 +1,7 @@
 """The only place where adapters are chosen and connected."""
 
-from collections.abc import Collection, Mapping, Sequence
+import asyncio
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -12,6 +13,7 @@ import numpy as np
 from httpx import AsyncClient
 from pydantic import SecretStr
 from redis.asyncio import Redis
+from sqlalchemy.exc import SQLAlchemyError
 
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
@@ -21,7 +23,7 @@ from quantdesk.access.service import AccessService, SecretStore
 from quantdesk.brokers.adapters.simulated import InFile, ShownPrice, SimulatedBroker
 from quantdesk.brokers.errors import ConnectionSettingsError
 from quantdesk.brokers.models import BrokerName
-from quantdesk.brokers.ports import BrokerPort
+from quantdesk.brokers.ports import BrokerPort, InstrumentBook
 from quantdesk.brokers.service import BrokerService, Builder, Login, Names
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
@@ -32,6 +34,8 @@ from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.costs.service import CostService
+from quantdesk.emergency.repository import Files
+from quantdesk.emergency.service import EmergencyService
 from quantdesk.execution.engine import Engine, EngineParts
 from quantdesk.execution.models import Held, Trades
 from quantdesk.execution.service import OrderPlanner
@@ -56,6 +60,7 @@ from quantdesk.market_events.ports import EventReader
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
 from quantdesk.notifications.channels import build_channels
+from quantdesk.notifications.models import Notice, Severity
 from quantdesk.notifications.service import NotificationService, Recipients
 from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
@@ -619,17 +624,65 @@ class LiveList:
                 await self._livedata.watch(instrument_id)
 
 
-class NoEmergency:
-    """Until the emergency module exists (T063)."""
+class EmergencyState:
+    """Tells the engine the level in the words of the strategies."""
+
+    def __init__(self, emergency: EmergencyService) -> None:
+        self._emergency = emergency
 
     async def level(self, account_id: UUID) -> Emergency:
-        return Emergency.NONE
-
-    async def blocks(self, account_id: UUID) -> tuple[str, ...]:
-        return ()
+        return Emergency(await self._emergency.level(account_id))
 
 
-def _simulated(settings: Settings, clock: Clock, instruments: InstrumentReader, terms: UsualCosts) -> Builder:
+class CleanRecords:
+    """An account goes back to normal only after a comparison without differences."""
+
+    def __init__(self, database: Database, brokers: BrokerService) -> None:
+        self._orders = SavedOrders(database)
+        self._brokers = brokers
+
+    async def agree_since(self, account_id: UUID, since: datetime) -> bool:
+        check = await self._orders.last_check(account_id)
+        return check is not None and check.is_clean and check.at > since
+
+    async def is_connected(self, account_id: UUID) -> bool:
+        return any(c.account_id == account_id and not c.locked for c in await self._brokers.connections())
+
+
+class Alerts:
+    """Tells people through the database, or directly if it does not answer."""
+
+    _SECONDS = 3
+
+    def __init__(self, notifications: NotificationService) -> None:
+        self._notifications = notifications
+
+    async def tell(self, code: str, title: str, text: str) -> None:
+        notice = Notice(Severity.CRITICAL, code, title, text)
+        try:
+            async with asyncio.timeout(self._SECONDS):
+                await self._notifications.raise_alert(notice)
+        except (SQLAlchemyError, OSError):
+            await self._notifications.send_directly(notice)
+
+
+SOURCES = {
+    BrokerName.SIMULATED: Source.OWN,
+    BrokerName.ALPACA: Source.ALPACA,
+    BrokerName.IBKR: Source.IBKR,
+}
+"""Whose names each broker uses."""
+type BookOf = Callable[[Source], InstrumentBook]
+
+
+def broker_builders(
+    settings: Settings, clock: Clock, book_of: BookOf, terms: UsualCosts
+) -> dict[BrokerName, Builder]:
+    """The trader and the watchdog each make their own connections with them."""
+    return {BrokerName.SIMULATED: _simulated(settings, clock, book_of(Source.OWN), terms)}
+
+
+def _simulated(settings: Settings, clock: Clock, book: InstrumentBook, terms: UsualCosts) -> Builder:
     async def build(account_id: UUID, login: Login) -> BrokerPort:
         try:
             cash = Decimal(login["cash"])
@@ -639,7 +692,7 @@ def _simulated(settings: Settings, clock: Clock, instruments: InstrumentReader, 
             raise ConnectionSettingsError("Give the simulated broker the amount of cash it starts with.")
         books = InFile(settings.brokers.directory / f"{account_id}.json")
         books.create(cash)
-        return SimulatedBroker(account_id, clock, Names(instruments, Source.OWN, clock), books, terms)
+        return SimulatedBroker(account_id, clock, book, books, terms)
 
     return build
 
@@ -682,6 +735,7 @@ class Container:
     brokers: BrokerService
     orders: OrderService
     engine: Engine
+    emergency: EmergencyService
     notifications: NotificationService
     operations: OperationsService
 
@@ -741,7 +795,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         database,
         clock,
         secrets,
-        {BrokerName.SIMULATED: _simulated(settings, clock, instruments, UsualCosts(costs, daily))},
+        broker_builders(
+            settings, clock, lambda source: Names(instruments, source, clock), UsualCosts(costs, daily)
+        ),
     )
     risk = RiskService(
         RiskEngine(settings.order_limits, settings.risk_limits),
@@ -750,7 +806,14 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         clock,
     )
     ask = settings.risk_limits.live.require_approval_per_order
-    facts, emergency = LiveFacts(livedata, instruments, daily, costs, brokers), NoEmergency()
+    facts = LiveFacts(livedata, instruments, daily, costs, brokers)
+    emergency = EmergencyService(
+        database,
+        clock,
+        Files(settings.emergency.directory),
+        Alerts(notifications),
+        CleanRecords(database, brokers),
+    )
     slippage = SlippageService(database, instruments, settings.order_limits)
     orders = OrderService(
         OrderParts(
@@ -772,7 +835,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
             LedgerTrades(portfolio),
             portfolio,
             facts,
-            emergency,
+            EmergencyState(emergency),
             OrderPlanner(SizingService(), facts, settings.order_limits, settings.risk_limits),
             calendar,
             clock,
@@ -819,6 +882,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         brokers=brokers,
         orders=orders,
         engine=engine,
+        emergency=emergency,
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),

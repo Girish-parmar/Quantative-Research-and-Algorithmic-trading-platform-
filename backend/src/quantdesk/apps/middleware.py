@@ -24,6 +24,7 @@ from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.service import AccessService
 from quantdesk.apps.wiring import Container
 from quantdesk.core.clock import Clock
+from quantdesk.core.domain import Permission
 from quantdesk.core.errors import AccessError, AppError, ErrorCode, InputError, SystemProblem
 from quantdesk.core.ids import new_trace_id
 from quantdesk.core.logging import current_trace_id, log_event, trace_context
@@ -271,6 +272,16 @@ class _Allowance:
     updated: datetime
 
 
+def _is_emergency(scope: Scope) -> bool:
+    """The owner can always stop trading, also when something else uses up the allowance."""
+    person = scope["state"]["principal"]
+    return (
+        scope["path"].startswith("/api/v1/emergency")
+        and person is not None
+        and Permission.MANAGE_BROKERS in person.permissions
+    )
+
+
 class RateLimitMiddleware:
     """Each caller has an allowance that refills steadily. One API process, so memory is enough.
 
@@ -285,7 +296,7 @@ class RateLimitMiddleware:
         self._callers: dict[str, _Allowance] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and self._counts(scope):
+        if scope["type"] == "http" and self._counts(scope) and not _is_emergency(scope):
             self._count(_caller(scope))
         await self._app(scope, receive, send)
 

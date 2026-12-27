@@ -121,6 +121,10 @@ class BrokerSettings(_Section):
     directory: Path
 
 
+class EmergencySettings(_Section):
+    directory: Path
+
+
 class OrderLimits(_Section):
     """Read from the owner's own file. Nothing else can set them."""
 
@@ -181,6 +185,7 @@ class Settings(_Section):
     operations: OperationsSettings
     history: HistorySettings
     brokers: BrokerSettings
+    emergency: EmergencySettings
     order_limits: OrderLimits
     risk_limits: RiskLimits
 

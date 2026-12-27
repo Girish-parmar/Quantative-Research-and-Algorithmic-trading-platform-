@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator, Collection, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal as D
 from uuid import UUID, uuid4
@@ -112,6 +113,13 @@ class Ledger:
         )  # fmt: skip
         return self._add(ledger.fill(ITEMS[fill.instrument_id], fill, self.held(), full))
 
+    async def record_shared_fill(self, account_id: UUID, fill: Fill, details: Details) -> None:
+        reference = f"fill/{fill.broker_fill_id}"
+        if reference not in self.done:
+            full = replace(details, reference=reference, order_id=fill.client_order_id)
+            for change in ledger.shared_fill(ITEMS[fill.instrument_id], fill, self.held(), full):
+                self._add(change)
+
 
 class Decisions:
     """The saved risk decisions, in memory."""
@@ -170,6 +178,10 @@ class Market:
 class NoLimitsToday:
     def __init__(self) -> None:
         self.reasons: tuple[str, ...] = ()
+        self.stopped = ""
+
+    async def stops(self, account_id: UUID) -> str:
+        return self.stopped
 
     async def blocks(self, account_id: UUID) -> tuple[str, ...]:
         return self.reasons

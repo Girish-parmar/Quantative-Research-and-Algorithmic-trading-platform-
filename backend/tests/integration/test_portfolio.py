@@ -124,6 +124,27 @@ async def test_fees_that_come_later(container: Container, account: UUID) -> None
         await book.record_fees(account, first, details())
 
 
+async def test_one_emergency_sale_for_several_strategies(container: Container, account: UUID) -> None:
+    share, book, one, two = await add_share(container), container.portfolio, UUID(int=1), UUID(int=2)
+    await book.record_fill(account, fill(share, 10, "10", "a"), details(strategy=one))
+    await book.record_fill(account, fill(share, 5, "10", "b"), details(strategy=two))
+    sale = fill(share, -12, "9", "x", None)
+    await asyncio.gather(*(book.record_shared_fill(account, sale, details()) for _ in range(4)))
+    assert await book.lots(account) == {Holder(share, two): Lot(D(3), D(30))}
+    assert (await book.value(account)).fills_without_fees == 1
+    for _ in range(2):
+        await book.record_shared_fill(account, replace(sale, fees=D("0.35")), details())
+    value = await book.value(account)
+    assert (value.fills_without_fees, value.fees) == (0, D("0.35"))
+    parts = [item.change.details for item in await book.history(account)][-3:]
+    assert [(part.reference, part.strategy_version_id) for part in parts] == [
+        ("fill/x", one), ("fill/x/2", two), ("fee/fill/x", one),
+    ]  # fmt: skip
+    with pytest.raises(LedgerMismatchError):
+        await book.record_shared_fill(account, replace(sale, price=D(8)), details())
+    assert await book.check(account) == []
+
+
 async def test_each_strategy_holds_its_own_part(container: Container, account: UUID) -> None:
     share, book, one, two = await add_share(container), container.portfolio, uuid4(), uuid4()
     await book.record_fill(account, fill(share, 10, "10", "a"), details(strategy=one))

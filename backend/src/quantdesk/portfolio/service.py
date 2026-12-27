@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -90,10 +90,17 @@ class PortfolioService:
     async def _save(
         self, account_id: UUID, details: Details, same: Iterable[object], build: Callable[[Lots], Transaction]
     ) -> Saved:
+        asked = "|".join(str(item) for item in same)
+        (saved,) = await self._save_all(account_id, details, asked, lambda lots: [build(lots)])
+        return saved
+
+    async def _save_all(
+        self, account_id: UUID, details: Details, asked: str, build: Callable[[Lots], Sequence[Transaction]]
+    ) -> list[Saved]:
+        """All or nothing. The first change has the reference of the details, and it is saved once."""
         now = self._clock.now()
         if details.at.utcoffset() is None or details.at > now:
             raise PortfolioError("A change needs a time with a time zone, and it cannot be in the future.")
-        asked = "|".join(str(item) for item in same)
         async with self._database.transaction() as session:
             repository = PortfolioRepository(session)
             await _account(repository, account_id)
@@ -106,13 +113,13 @@ class PortfolioService:
                     raise LedgerMismatchError(
                         f"{details.reference} came again with other numbers. Nothing was saved."
                     )
-                return found[0]
+                return [found[0]]
             old = await repository.lots(account_id)
-            change = build(old)
-            if any(entry.currency != _CURRENCY for entry in change.entries):
+            changes = build(old)
+            if any(entry.currency != _CURRENCY for change in changes for entry in change.entries):
                 raise PortfolioError("Only US dollars can be recorded yet.")
-            saved = await repository.add(account_id, change, asked, now)
-            await repository.replace_lots(account_id, old, ledger.after(old, [change]))
+            saved = [await repository.add(account_id, change, asked, now) for change in changes]
+            await repository.replace_lots(account_id, old, ledger.after(old, changes))
             return saved
 
     async def deposit(self, account_id: UUID, amount: Decimal, details: Details) -> Saved:
@@ -131,6 +138,24 @@ class PortfolioService:
         if fill.fees is not None and not saved.change.fees_known:
             await self.record_fees(account_id, fill, details)
         return saved
+
+    async def record_shared_fill(self, account_id: UUID, fill: Fill, details: Details) -> None:
+        """An emergency closes what several strategies hold with one order. Each gets its part of the fill."""
+        details = replace(details, at=fill.filled_at, reference=_of_fill(fill), order_id=fill.client_order_id)
+        item = await self._instruments.get(fill.instrument_id, fill.filled_at)
+        asked = "|".join(
+            map(str, ("shared", item.id, fill.side, fill.quantity.normalize(), fill.price.normalize()))
+        )
+        try:
+            (first, *_) = await self._save_all(
+                account_id, details, asked, lambda lots: ledger.shared_fill(item, fill, lots, details)
+            )
+        except LedgerMismatchError:
+            _LOGGER.exception("ledger.mismatch")
+            raise
+        if fill.fees is not None and not first.change.fees_known:
+            strategy = first.change.details.strategy_version_id
+            await self.record_fees(account_id, fill, replace(details, strategy_version_id=strategy))
 
     async def record_fees(self, account_id: UUID, fill: Fill, details: Details) -> Saved:
         """The broker told the fees of a fill later. Zero is also an answer."""

@@ -50,3 +50,6 @@ directory = "data/history"    # originals and checked bars; every file is protec
 
 [brokers]
 directory = "data/brokers"    # the books of the simulated broker, apart from the database
+
+[emergency]
+directory = "data/emergency"  # what the watchdog remembers without the database; logins in it are encrypted

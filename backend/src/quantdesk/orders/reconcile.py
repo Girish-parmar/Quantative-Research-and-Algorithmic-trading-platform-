@@ -7,7 +7,7 @@ from uuid import UUID
 
 from quantdesk.brokers.models import BrokerAccount, BrokerOrder, BrokerPosition
 from quantdesk.core.domain import OrderState
-from quantdesk.core.ids import ORDER_PREFIX
+from quantdesk.core.ids import ORDER_PREFIX, is_emergency
 from quantdesk.orders.lifecycle import AT_BROKER, FINAL
 from quantdesk.orders.models import Finding, Problem, SavedOrder
 
@@ -52,7 +52,9 @@ def _orders(ours: Ours, theirs: Sequence[BrokerOrder]) -> list[Finding]:
         name = order.client_order_id or order.broker_order_id
         if known is None:
             text = "The broker has an open order that did not come from this application."
-            if name.startswith(ORDER_PREFIX):
+            if is_emergency(name):
+                text = "An emergency order is still working."
+            elif name.startswith(ORDER_PREFIX):
                 text = "The broker has an open order of ours that is not in our records."
             found.append(Finding(Problem.UNKNOWN_ORDER, text, name))
         elif known.state in FINAL:

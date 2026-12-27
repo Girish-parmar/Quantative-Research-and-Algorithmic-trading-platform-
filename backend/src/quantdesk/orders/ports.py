@@ -58,6 +58,9 @@ class Safety(Protocol):
 
     async def blocks(self, account_id: UUID) -> tuple[str, ...]: ...
 
+    async def stops(self, account_id: UUID) -> str:
+        """Why not even an exit may be sent. Empty means that it may."""
+
 
 class Books(Protocol):
     """The portfolio."""
@@ -65,3 +68,6 @@ class Books(Protocol):
     async def value(self, account_id: UUID) -> AccountValue: ...
     async def values(self, account_id: UUID) -> Sequence[SavedValue]: ...
     async def record_fill(self, account_id: UUID, fill: Fill, details: Details) -> Saved: ...
+
+    async def record_shared_fill(self, account_id: UUID, fill: Fill, details: Details) -> None:
+        """A fill that belongs to nobody in particular. It is shared among those who held it."""

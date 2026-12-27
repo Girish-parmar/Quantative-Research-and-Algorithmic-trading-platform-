@@ -104,6 +104,32 @@ def fill(item: Instrument, done: Fill, lots: Lots, details: Details) -> Transact
     )
 
 
+def shared_fill(item: Instrument, done: Fill, lots: Lots, details: Details) -> list[Transaction]:
+    """One fill that closes what several strategies hold, one after the other. The fees go with the first."""
+    left = done.quantity
+    found: list[Transaction] = []
+    wanted = 1 if done.side is Side.SELL else -1
+    held = sorted(lots.items(), key=lambda pair: str(pair[0].strategy_version_id))
+    parts = [
+        (holder.strategy_version_id, abs(lot.quantity))
+        for holder, lot in held
+        if holder.instrument_id == item.id and lot.quantity * wanted > 0
+    ]
+    for strategy, size in [*parts, (None, left)]:  # what nobody held belongs to no strategy
+        quantity = min(left, size)
+        if not quantity:
+            continue
+        left -= quantity
+        number = len(found) + 1
+        fees = done.fees if number == 1 else ZERO
+        reference = details.reference if number == 1 else f"{details.reference}/{number}"
+        own = replace(details, reference=reference, strategy_version_id=strategy)
+        change = fill(item, replace(done, quantity=quantity, fees=fees), lots, own)
+        lots = after(lots, [change])
+        found.append(change)
+    return found
+
+
 def fee(amount: Decimal, details: Details, holder: Holder | None = None) -> Transaction:
     """A fee that is known later than its fill, or that belongs to the whole account."""
     return Transaction(

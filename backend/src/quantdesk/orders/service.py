@@ -14,6 +14,7 @@ from quantdesk.brokers.ports import BrokerPort, Brokers
 from quantdesk.core.clock import Clock
 from quantdesk.core.domain import Fill, OrderIntent, OrderState, Purpose
 from quantdesk.core.errors import AppError, ErrorCode, OrderError
+from quantdesk.core.ids import is_emergency, new_trace_id
 from quantdesk.core.retry import retry_read
 from quantdesk.orders.errors import OrderStateError, RecordsDifferError
 from quantdesk.orders.lifecycle import AT_BROKER, after, contradicts, move
@@ -194,6 +195,9 @@ class OrderService:
     async def _decide(self, order: SavedOrder) -> SavedOrder:
         parts = self._parts
         await self.record_fills(order.intent.account_id)
+        stopped = await parts.safety.stops(order.intent.account_id)
+        if stopped:
+            return await self._change(order.id, lambda now, _: self._refused(now, stopped))
         reader = self._reader(order.planned_loss)
         decision, approved = await parts.risk.decide(order.intent, reader)
         if approved is None:
@@ -305,6 +309,9 @@ class OrderService:
     async def handle(self, account_id: UUID, update: BrokerUpdate) -> None:
         """One message. The same one twice, a late one or a strange order of messages does no harm."""
         news = update.order
+        if is_emergency(news.client_order_id):
+            await self._record_emergency(account_id, update.fill)
+            return
         known = await self._store.get(news.client_order_id)
         if known is None or known.intent.account_id != account_id:
             _LOGGER.warning("order.not_ours")  # the comparison with the broker reports it
@@ -334,6 +341,13 @@ class OrderService:
             return known
         await self.record_fills(account_id)
         return order
+
+    async def _record_emergency(self, account_id: UUID, fill: Fill | None) -> None:
+        """The watchdog closed something without our orders. The ledger has to know it."""
+        if fill is None:
+            return
+        details = Details(fill.filled_at, "", new_trace_id(self._clock), purpose=Purpose.EMERGENCY)
+        await self._parts.books.record_shared_fill(account_id, fill, details)
 
     async def _end_ghost(self, broker: BrokerPort, client_order_id: str) -> None:
         """Nobody waits for this order any more, so it must not be filled later."""
@@ -478,6 +492,9 @@ class OrderService:
         waiting = await self._store.open(account_id)
         since = min([since, *(order.created_at for order in waiting)])
         for fill in await broker.fills(account_id, since):
+            if is_emergency(fill.client_order_id):
+                await self._record_emergency(account_id, fill)
+                continue
             known = await self._store.get(fill.client_order_id)
             if known is not None and known.intent.account_id == account_id:
                 found = await broker.find(fill.client_order_id)

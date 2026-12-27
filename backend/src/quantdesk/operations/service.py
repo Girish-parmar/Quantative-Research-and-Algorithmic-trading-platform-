@@ -63,6 +63,11 @@ class OperationsService:
             found = (await OperationsRepository(session).heartbeats()).get(process)
         return found.last_beat_at if found else None
 
+    async def beats(self) -> dict[str, datetime]:
+        async with self._database.transaction() as session:
+            found = await OperationsRepository(session).heartbeats()
+        return {name: row.last_beat_at for name, row in found.items()}
+
     async def watch(self) -> list[str]:
         """Raise an alert for each process that has been silent for 30 seconds, and return their names.
 
