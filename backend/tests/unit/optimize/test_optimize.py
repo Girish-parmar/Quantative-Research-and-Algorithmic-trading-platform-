@@ -35,7 +35,7 @@ class Lab:
     def __init__(self, desk: Desk) -> None:
         self.desk = desk
         parts, strategies = desk.service.parts, desk.strategies
-        subjects = StrategySubjects(strategies)  # type: ignore[arg-type]
+        subjects = StrategySubjects(strategies, desk.models)  # type: ignore[arg-type]
         queue: Any = type(desk.queue)()
         self.service = OptimizeService(
             OptimizeParts(queue, subjects, subjects, desk.trials, parts.finals, desk.clock, "1", "limits")

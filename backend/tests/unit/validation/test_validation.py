@@ -1,12 +1,13 @@
 """Random prices do not pass, a real edge does, and the final test is made once."""
 
 import tomllib
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from backtest_samples import noise
@@ -16,7 +17,7 @@ from quantdesk.backtest.models import Kind, State, in_new_york
 from quantdesk.backtest.repository import JobQueue
 from quantdesk.core.errors import ErrorCode
 from quantdesk.validation.errors import HoldoutError, ValidationError
-from quantdesk.validation.models import Purpose, TrialState
+from quantdesk.validation.models import Purpose, Subject, TrialState
 
 GATES = tomllib.loads((Path(__file__).resolve().parents[4] / "config/gates.toml").read_text())
 KEY = "a-key-of-a-person"
@@ -142,6 +143,30 @@ async def passed_check(desk: Desk, version: Any = None) -> Any:
     assert found.result is not None
     assert found.result.passed
     return found
+
+
+async def test_a_model_that_saw_the_final_days_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    desk = desk_with(momentum(600, 11), fast=True)
+    check = await passed_check(desk)
+    version = check.setup.setup.version_id
+    period = await desk.service.period(version)
+    assert period is not None
+    about, last = desk.service.parts.subjects.about, period.first_day - timedelta(days=1)
+
+    async def with_model(version_id: UUID, values: Mapping[str, object]) -> Subject:
+        return replace(await about(version_id, values), models_until=last)
+
+    monkeypatch.setattr(desk.service.parts.subjects, "about", with_model)
+    asked = await desk.service.ask_final(check.id, by=OWNER, key=KEY)
+    last += timedelta(days=1)  # one day more is one too many
+    with pytest.raises(HoldoutError, match="would know a part of it"):
+        await desk.service.ask_final(check.id, by=OWNER, key="another-key")
+    late = await desk.done(asked)
+    assert late.state is State.FAILED
+    assert "would know a part of it" in late.problem
+    still = await desk.service.period(version)
+    assert still is not None
+    assert still.used_by is None  # the final test is not used up
 
 
 async def test_the_final_test_is_made_once() -> None:

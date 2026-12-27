@@ -20,7 +20,7 @@ from quantdesk.backtest.ports import Line, Machine, Material, Room
 from quantdesk.backtest.service import MOST_BARS, BacktestWorker, PastTerms
 from quantdesk.core.config import OrderLimits, RiskLimits
 from quantdesk.core.domain import OrderIntent, Side, Timeframe, TradingCalendar
-from quantdesk.core.errors import AppError
+from quantdesk.core.errors import AppError, ErrorCode
 from quantdesk.costs.service import CostService
 from quantdesk.execution.engine import Engine, EngineParts
 from quantdesk.execution.models import Span
@@ -30,6 +30,7 @@ from quantdesk.indicators.models import Bars, IndicatorInfo, Values
 from quantdesk.indicators.ports import IndicatorReader
 from quantdesk.market_events.models import MarketEvent
 from quantdesk.ml.service import ModelWorker
+from quantdesk.notifications.models import Notice, Severity
 from quantdesk.optimize.service import OptimizeWorker
 from quantdesk.orders.repository import OrdersInMemory
 from quantdesk.orders.service import OrderParts, OrderService
@@ -55,6 +56,7 @@ _DAYS_BEFORE = 45
 """So that the volume and volatility of the last 21 trading days are known on the first day."""
 _KEPT = 5_000
 _SECOND = timedelta(seconds=1)
+_MINUTE = timedelta(minutes=1)
 
 
 # ---- what the loop sees ----
@@ -390,6 +392,19 @@ def backtest_worker(container: Container) -> BacktestWorker:
     )
 
 
+async def check_models(container: Container) -> None:
+    """Once a day. A strategy that uses a stopped model opens nothing new, and its owner is told."""
+    for model in await container.model_watch.look():
+        await container.notifications.raise_alert(
+            Notice(
+                Severity.HIGH,
+                ErrorCode.MODEL_DRIFT,
+                f"Model {model.number} is not used any more",
+                f"{model.reason} It gives no signal now. Strategies that use it open nothing new.",
+            )
+        )
+
+
 def research_jobs(container: Container) -> list[Job]:
     tester = backtest_worker(container)
     checks = ValidationWorker(container.validations, tester)
@@ -401,6 +416,12 @@ def research_jobs(container: Container) -> list[Job]:
         Job("validations", _SECOND, checks.run_next, limit=None),
         Job("optimizations", _SECOND, searches.run_next, limit=None),
         Job("models", _SECOND, learner.run_next, limit=None),
+        Job(
+            "model check",
+            _MINUTE,
+            lambda: container.operations.run_daily("model check", lambda: check_models(container)),
+            limit=timedelta(hours=1),
+        ),
     ]
 
 

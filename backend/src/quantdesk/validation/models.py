@@ -81,6 +81,8 @@ class Subject:
     symbols: tuple[UUID, ...]
     values: str
     beside: tuple[Mapping[str, object], ...]
+    models_until: date | None = None
+    """The last day that a model in the rules has learned from."""
 
 
 class TrialState(StrEnum):

@@ -1,6 +1,6 @@
 from typing import ClassVar
 
-from quantdesk.core.errors import ErrorCode, InputError, ResearchError
+from quantdesk.core.errors import ErrorCode, InputError, ModelError, ResearchError
 
 
 class ModelInputError(InputError):
@@ -11,6 +11,10 @@ class ModelInputError(InputError):
         ErrorCode.INPUT_NOT_FOUND,
         ErrorCode.INPUT_WRONG_STATE,
     )
+
+
+class BrokenModelError(ModelError):
+    """A saved model that cannot be used. It gives no signal."""
 
 
 class LeakError(ResearchError):

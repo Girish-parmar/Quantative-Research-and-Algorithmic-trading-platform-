@@ -150,6 +150,8 @@ class ValidationService:
             )
         old = check.setup.setup
         period = await self.parts.finals.still_open(old.version_id)
+        subject = await self.parts.subjects.about(old.version_id, old.values)
+        self.parts.finals.refuse_known(subject, period)
         setup = replace(old, start=period.first_day, end=period.last_day)
         return await self._add(Wish(setup, Purpose.FINAL, check_id), by, key)
 
@@ -251,6 +253,7 @@ class ValidationWorker:
     async def _final(self, item: Validation, subject: Subject, tell: Tell) -> Verdict:
         parts, setup = self._parts, item.setup.setup
         period = await parts.finals.period(setup.version_id)
+        parts.finals.refuse_known(subject, period)
         others = await parts.finals.others(subject.symbols, period)
 
         async def take() -> None:

@@ -28,6 +28,7 @@ from quantdesk.history.ports import HistoryReader
 from quantdesk.ml.classic import chances, learn
 from quantdesk.ml.errors import LeakError, ModelInputError
 from quantdesk.ml.labels import answers
+from quantdesk.ml.model_store import ModelState, Piece, SavedModel, pack, shapes_of
 from quantdesk.ml.models import (
     AGENTS,
     CLASSIC,
@@ -38,6 +39,7 @@ from quantdesk.ml.models import (
     Method,
     MethodLine,
     ModelRun,
+    Numbers,
     Period,
     Places,
     Report,
@@ -47,7 +49,7 @@ from quantdesk.ml.models import (
     TradingLine,
     Wish,
 )
-from quantdesk.ml.ports import FeatureTables, Fees, RunStore
+from quantdesk.ml.ports import FeatureTables, Fees, ModelStore, RunStore
 from quantdesk.ml.rl_env import CASH, Fee, Track, TradingEnv, play, random_actions, trading_folds
 from quantdesk.validation.holdout import KEPT
 from quantdesk.validation.splits import walk_forward
@@ -62,13 +64,14 @@ MOST_TRADED = 10
 """An agent learns by trading day after day, which is slow (my choice)."""
 MOST_SPREAD = 0.1
 RANDOM_RUNS = 200
-_SHARED = 5
+SHARED = 5
 """Returns of so many neighbouring days may be alike (my choice)."""
 _LOGGER = logging.getLogger(__name__)
 _TINY = 1e-12
 _NEW_YORK = ZoneInfo("America/New_York")
 
 type Tell = Callable[[float], Awaitable[None]]
+type _Made = tuple[SavedModel, bytes]
 
 
 class _StoppedError(Exception):
@@ -237,6 +240,15 @@ def trade(
     return Traded(by_day(begins, np.concatenate(returns)), trades, costs / (CASH * len(tracks)), held)
 
 
+def track_of(table: FeatureTable, bars: tuple[Bar, ...]) -> Track:
+    """The days on which every feature was known."""
+    good = np.flatnonzero(np.isfinite(table.values).all(axis=1)).tolist()
+    known = np.array([moment.timestamp() for moment in table.known_at])
+    opens, closes = (np.array([float(getattr(bar, name)) for bar in bars]) for name in ("open", "close"))
+    days = tuple(bars[place].start.astimezone(_NEW_YORK).date() for place in good)
+    return Track(table.values[good], opens[good], closes[good], known[good], days)
+
+
 def growth(days: Array) -> float:
     return float(np.prod(1 + days) - 1)
 
@@ -263,8 +275,8 @@ def judge_agent(
 ) -> TradingLine:  # fmt: skip
     """It must be surely better than nothing and than holding, and better than nearly all luck."""
     days = np.mean([_days(run) for run in starts], axis=0)
-    nothing = advantage(days, _SHARED)[1]
-    held = advantage(days - _days(holding), _SHARED)[1]
+    nothing = advantage(days, SHARED)[1]
+    held = advantage(days - _days(holding), SHARED)[1]
     luck = float(np.mean([growth(_days(run)) < growth(days) for run in by_luck]))
     return _line(
         method, starts, seeds=tuple(growth(_days(run)) for run in starts), against_nothing=nothing,
@@ -289,9 +301,28 @@ class ModelParts:
     code_version: str
 
 
+def wanted(wish: Wish, key: UUID) -> FeatureRequest:
+    """Always from the same first day, because an average can depend on where it began."""
+    first = datetime.combine(wish.start, time(), _NEW_YORK)
+    return FeatureRequest(
+        Series(key, Timeframe.D1, wish.source, Adjustment(wish.prices)), first, wish.features
+    )
+
+
+async def read_days(
+    parts: ModelParts, key: UUID, wish: Wish, as_of: datetime
+) -> tuple[FeatureTable, tuple[Bar, ...]]:
+    """The features and the bars of one instrument, day by day the same, as far as they are known."""
+    request = wanted(wish, key)
+    table = await parts.features.build(request, as_of=as_of)
+    bars = await parts.history.bars(request.series, request.start, as_of, as_of=as_of, version=table.version)
+    return table, tuple(bars.bars)
+
+
 class ModelService:
-    def __init__(self, parts: ModelParts) -> None:
+    def __init__(self, parts: ModelParts, store: ModelStore) -> None:
         self._parts = parts
+        self._store = store
 
     async def ask(self, wish: Wish, *, by: UUID, key: str) -> ModelRun:
         _check(wish)
@@ -325,6 +356,24 @@ class ModelService:
         if not await self._parts.store.stop(run_id, self._parts.clock.now()):
             raise ModelInputError("This run has already ended.", code=ErrorCode.INPUT_WRONG_STATE)
         return await self.get(run_id)
+
+    async def models(self) -> list[SavedModel]:
+        return await self._store.models()
+
+    async def model(self, model_id: UUID) -> SavedModel:
+        found = await self._store.model(model_id)
+        if found is None:
+            raise ModelInputError("This model does not exist.", code=ErrorCode.INPUT_NOT_FOUND)
+        return found
+
+    async def retire(self, model_id: UUID, reason: str) -> SavedModel:
+        """From now on it gives no signal. To use it again, it has to learn again."""
+        await self.model(model_id)
+        if not await self._store.leave(model_id, ModelState.RETIRED, reason, self._parts.clock.now()):
+            raise ModelInputError(
+                "This model is not used any more already.", code=ErrorCode.INPUT_WRONG_STATE
+            )
+        return await self.model(model_id)
 
 
 def _check(wish: Wish) -> None:
@@ -369,10 +418,10 @@ class ModelWorker:
             if not await store.tell(item.id, progress, clock.now()):
                 raise _StoppedError
 
-        report, problem = None, ""
+        report, problem, made = None, "", None
         try:
             do = self._do_agents if set(item.wish.methods) & AGENTS else self._do
-            report = await do(item, tell)
+            report, made = await do(item, tell)
         except _StoppedError:
             return True
         except AppError as error:
@@ -380,27 +429,43 @@ class ModelWorker:
         except Exception:
             _LOGGER.exception("models.failed", extra={"fields": {"run": str(item.id)}})
             problem = "Something unexpected happened. The details are in the log."
-        await store.finish(item.id, clock.now(), report, problem)
+        await store.finish(item.id, clock.now(), report, problem, made)
         return True
 
-    async def _do(self, item: ModelRun, tell: Tell) -> Report:
+    def _made(
+        self, item: ModelRun, method: Method, pieces: Sequence[Piece], report: Report, x: Array, begins: Array
+    ) -> _Made:
+        """It keeps what it knew before each test too, so that past days see nothing that came later."""
+        raw, sha256 = pack(pieces)
+        return SavedModel(
+            new_id(), item.id, 0, method, item.wish, pieces[-1].known_from, report.up_share,
+            shapes_of(report.names, x, begins), dict(report.data), sha256, self._parts.code_version,
+            self._parts.clock.now(),
+        ), raw  # fmt: skip
+
+    async def _do(self, item: ModelRun, tell: Tell) -> tuple[Report, _Made | None]:
         wish = item.wish
         await tell(0.0)
         samples, data = await self._samples(wish)
         methods = compared(wish.methods)
         splits = list(folds(samples.begins, samples.ends, wish.parts))
         said = [Said(method, []) for method in methods]
+        known: dict[Method, list[Piece]] = {method: [] for method in methods}
         for number, (train, test) in enumerate(splits):
             for place, one in enumerate(said):
-                found = []
-                for seed in range(SEEDS if one.method in NETWORKS else 1):
-                    await tell((number + place / len(said)) / len(splits))
-                    found.append(
-                        await asyncio.to_thread(
-                            _learn_and_say, one.method, samples, train, test, wish.seed + seed
-                        )
+
+                async def told(done: float = (number + place / len(said)) / len(splits)) -> None:
+                    await tell(done)
+
+                piece = await _learn(one.method, samples, train, wish.seed, told)
+                known[one.method].append(piece)
+                x = samples.x[test]
+                one.parts.append(
+                    await asyncio.to_thread(
+                        lambda method, starts, x: np.stack([say(method, numbers, x) for numbers in starts]),
+                        one.method, piece.starts, x,
                     )
-                one.parts.append(np.stack(found))
+                )  # fmt: skip
         tried, needed = await self._needed(wish)
         lines = judge(samples, [test for _, test in splits], said, wish.label.bars, needed)
         passed = [line for line in lines if line.passed]
@@ -413,11 +478,17 @@ class ModelWorker:
             for line in lines
             if line.rival is not None and not line.passed
         ]
-        return Report(
+        report = Report(
             lines=lines, periods=tuple(_period(samples, *split) for split in splits), best=best,
             needed=needed, attempts=tried, rows=len(samples.y), up_share=float(samples.y.mean()),
             names=tuple(spec.name for spec in wish.features), data=data, notes=tuple(notes),
         )  # fmt: skip
+        if best is None:
+            return report, None
+        everything = np.arange(len(samples.y))
+        last = await _learn(best, samples, everything, wish.seed, lambda: tell(1.0))
+        pieces = [*known[best], last]
+        return report, self._made(item, best, pieces, report, samples.x[:, -1], samples.begins)
 
     async def _needed(self, wish: Wish) -> tuple[int, float]:
         tried = attempts(await self._parts.store.wishes(), wish)
@@ -425,7 +496,7 @@ class ModelWorker:
             tried, float(self._parts.marks.min_t_statistic), self._parts.false_passes
         )
 
-    async def _do_agents(self, item: ModelRun, tell: Tell) -> Report:
+    async def _do_agents(self, item: ModelRun, tell: Tell) -> tuple[Report, _Made | None]:
         wish = item.wish
         await tell(0.0)
         tracks, data = await self._tracks(wish)
@@ -435,6 +506,7 @@ class ModelWorker:
         luck: dict[Method, list[list[Traded]]] = {
             method: [[] for _ in range(RANDOM_RUNS)] for method in methods
         }
+        known: dict[Method, list[Piece]] = {method: [] for method in methods}
         nothing: list[Traded] = []
         holding: list[Traded] = []
         periods = []
@@ -453,16 +525,19 @@ class ModelWorker:
                 same = [[action] * (len(track.days) - 1) for track in new[0]]
                 line.append(trade(*new, wish.spread, same))
             for place, method in enumerate(methods):
-                said = []
-                for seed in range(SEEDS):
-                    await tell((number + (place + seed / SEEDS) / len(methods)) / len(splits))
-                    said.append(
-                        await asyncio.to_thread(_learn_to_trade, method, old, new, wish, wish.seed + seed)
-                    )
-                    runs[method][seed].append(trade(*new, wish.spread, said[seed]))
+
+                async def told(done: float = (number + place / len(methods)) / len(splits)) -> None:
+                    await tell(done)
+
+                piece = await _learn_to_trade(method, old, last, wish, told)
+                known[method].append(piece)
+                each = [await asyncio.to_thread(hold, piece.starts, track.x[:-1]) for track in new[0]]
+                said = [list(line) for line in zip(*each, strict=True)]
+                for run, held in zip(runs[method], said, strict=True):
+                    run.append(trade(*new, wish.spread, held))
                 found = await asyncio.to_thread(_by_luck, new, wish.spread, said, random)
-                for line, one in zip(luck[method], found, strict=True):
-                    line.append(one)
+                for run, one in zip(luck[method], found, strict=True):
+                    run.append(one)
         tried, needed = await self._needed(wish)
         lines = [
             _line("nothing", [nothing]),
@@ -482,43 +557,39 @@ class ModelWorker:
             )
         notes.append("A share that is still held at the end of a test counts with its last price.")
         moves = np.concatenate([np.diff(track.close) > 0 for track in tracks])
-        return Report(
+        report = Report(
             lines=(), periods=tuple(periods), best=best, needed=needed, attempts=tried,
             rows=sum(len(track.days) for track in tracks), up_share=float(moves.mean()),
             names=tuple(spec.name for spec in wish.features), data=data, notes=tuple(notes),
             trading=tuple(lines),
         )  # fmt: skip
+        if best is None:
+            return report, None
+        begins = np.concatenate([track.begins for track in tracks])
+        final = await _learn_to_trade(best, (tracks, fees), begins.max(), wish, lambda: tell(1.0))
+        x = np.concatenate([track.x for track in tracks])
+        return report, self._made(item, best, [*known[best], final], report, x, begins)
 
     async def _tracks(self, wish: Wish) -> tuple[list[Track], dict[str, str]]:
         found, data = [], {}
         for key in wish.instrument_ids:
             table, bars = await self._read(key, wish)
             data[str(key)] = table.data_hash
-            good = np.flatnonzero(np.isfinite(table.values).all(axis=1))
-            if len(good) < FEWEST_ROWS:
+            track = track_of(table, bars)
+            if len(track.days) < FEWEST_ROWS:
                 raise ModelInputError(
-                    f"An instrument has {len(good)} complete days. An agent needs {FEWEST_ROWS} of each."
+                    f"An instrument has {len(track.days)} complete days. "
+                    f"An agent needs {FEWEST_ROWS} of each."
                 )
-            known = np.array([moment.timestamp() for moment in table.known_at])
-            opens, closes = (
-                np.array([float(getattr(bar, name)) for bar in bars]) for name in ("open", "close")
-            )
-            days = tuple(bars[place].start.astimezone(_NEW_YORK).date() for place in good)
-            found.append(Track(table.values[good], opens[good], closes[good], known[good], days))
+            found.append(track)
         return found, data
 
     async def _read(self, key: UUID, wish: Wish) -> tuple[FeatureTable, tuple[Bar, ...]]:
-        """The features and the bars of one instrument, day by day the same."""
-        first = datetime.combine(wish.start, time(), _NEW_YORK)
         last = datetime.combine(wish.end + timedelta(days=1), time(), _NEW_YORK)
-        series = Series(key, Timeframe.D1, wish.source, Adjustment(wish.prices))
-        request = FeatureRequest(series, first, wish.features)
-        leaks = await self._parts.features.check(request, as_of=last)
+        leaks = await self._parts.features.check(wanted(wish, key), as_of=last)
         if leaks:
             raise LeakError(f"The feature {leaks[0].feature} uses the future: {leaks[0].reason}.")
-        table = await self._parts.features.build(request, as_of=last)
-        bars = await self._parts.history.bars(series, first, last, as_of=last, version=table.version)
-        return table, tuple(bars.bars)
+        return await read_days(self._parts, key, wish, last)
 
     async def _samples(self, wish: Wish) -> tuple[Samples, dict[str, str]]:
         found, data = [], {}
@@ -553,11 +624,25 @@ def _part(tracks: Sequence[Track], fees: Sequence[Fee], first: float, last: floa
     return found
 
 
-def _learn_to_trade(method: Method, old: _Some, new: _Some, wish: Wish, seed: int) -> list[list[int]]:
+async def _learn_to_trade(
+    method: Method, old: _Some, last: float, wish: Wish, tell: Callable[[], Awaitable[None]]
+) -> Piece:
     from quantdesk.ml import rl_agents  # it loads PyTorch, which no other process needs
 
-    numbers = rl_agents.learn(method, *old, spread=wish.spread, seed=seed)
-    return [rl_agents.positions(numbers, track.x[:-1]) for track in new[0]]
+    starts = []
+    for seed in range(SEEDS):
+        await tell()
+        starts.append(
+            await asyncio.to_thread(rl_agents.learn, method, *old, spread=wish.spread, seed=wish.seed + seed)
+        )
+    return Piece(_moment(last), tuple(starts))
+
+
+def hold(starts: Sequence[Numbers], x: Array) -> list[list[int]]:
+    """What each start of an agent holds after each of these days."""
+    from quantdesk.ml import rl_agents
+
+    return [rl_agents.positions(numbers, x) for numbers in starts]
 
 
 def _by_luck(
@@ -570,14 +655,32 @@ def _by_luck(
     ]
 
 
-def _learn_and_say(method: Method, samples: Samples, train: Places, test: Places, seed: int) -> Array:
-    if method in NETWORKS:
-        from quantdesk.ml import neural  # it loads PyTorch, which no other process needs
+async def _learn(
+    method: Method, samples: Samples, rows: Places, seed: int, tell: Callable[[], Awaitable[None]]
+) -> Piece:
+    known = Samples(*(getattr(samples, name)[rows] for name in ("x", "y", "begins", "ends", "items")))
 
-        known = Samples(*(getattr(samples, name)[train] for name in ("x", "y", "begins", "ends", "items")))
-        return neural.chances(method, neural.learn(method, known, seed=seed), samples.x[test])
-    numbers = learn(method, samples.x[train, -1], samples.y[train], seed=seed)
-    return chances(method, numbers, samples.x[test, -1])
+    def once(number: int) -> Numbers:
+        if method in NETWORKS:
+            from quantdesk.ml import neural  # it loads PyTorch, which no other process needs
+
+            return neural.learn(method, known, seed=number)
+        return learn(method, known.x[:, -1], known.y, seed=number)
+
+    starts = []
+    for number in range(SEEDS if method in NETWORKS else 1):
+        await tell()
+        starts.append(await asyncio.to_thread(once, seed + number))
+    return Piece(_moment(known.ends.max()), tuple(starts))
+
+
+def say(method: Method, numbers: Numbers, x: Array) -> Array:
+    """The chance for each row. `x` has the days before too."""
+    if method in NETWORKS:
+        from quantdesk.ml import neural
+
+        return neural.chances(method, numbers, x)
+    return chances(method, numbers, x[:, -1])
 
 
 def compared(methods: Sequence[Method]) -> list[Method]:

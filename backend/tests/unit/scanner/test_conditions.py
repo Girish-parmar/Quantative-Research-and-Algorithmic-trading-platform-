@@ -75,7 +75,7 @@ class Indicators:
 
 
 class Measures:
-    names = frozenset({"risk_premium", "rotation"})
+    names = frozenset({"risk_premium", "rotation", "model"})
 
     def __init__(self, value: float | None = 0.8, quality: Quality = Quality.GOOD) -> None:
         self.value, self.quality, self.asked = value, quality, 0
@@ -150,6 +150,7 @@ def test_the_example_of_the_design_document() -> None:
         compare({"indicator": 5}, ">", 1),
         compare({"indicator": "sma", "period": [1]}, ">", 1),
         compare({"measure": "risk_premium", "benchmark": "x"}, ">", 1),
+        compare({"measure": "model", "model": "x"}, ">", 1),
         compare({"measure": "risk_premium", "field": "__class__"}, ">", 1),
         compare({"measure": "risk_premium"}, "crosses_above", 1),
         compare(PRICE, ">", 1) | {"extra": 1},
@@ -160,6 +161,17 @@ def test_the_example_of_the_design_document() -> None:
 def test_mistakes_are_refused(data: object) -> None:
     with pytest.raises(ConditionError):
         parse(data)
+
+
+async def test_a_model_is_named_by_its_id() -> None:
+    known = compare({"measure": "model", "model": str(UUID(int=5))}, ">", 0.5)
+    condition = parse(known)
+    assert parse(json.loads(json.dumps(to_json(condition)))) == condition
+    assert "00000005" in json.dumps(to_json(condition))
+    assert await met(known, view([1.0])) == [True]
+    for wrong in ({"measure": "model"}, {"measure": "risk_premium", "model": str(UUID(int=5))}):
+        with pytest.raises(ConditionError, match="needs the ID of a model"):
+            await met(compare(wrong, ">", 0.5), view([1.0]))
 
 
 def test_a_tree_cannot_be_endless() -> None:

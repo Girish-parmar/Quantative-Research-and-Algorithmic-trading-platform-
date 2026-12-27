@@ -48,6 +48,15 @@ class FinalTests:
             raise _used()
         return period
 
+    def refuse_known(self, subject: Subject, period: FinalPeriod) -> None:
+        if subject.models_until is not None and subject.models_until >= period.first_day:
+            raise HoldoutError(
+                f"A model of this strategy learned until {subject.models_until}. The final test begins on "
+                f"{period.first_day}, so the model would know a part of it.",
+                code=ErrorCode.HOLDOUT_USED,
+                action="Use a model that learned only from the days before.",
+            )
+
     async def take(self, subject: Subject, used_by: UUID) -> None:
         """From now on nobody else gets it, whatever happens to the test."""
         now = self._clock.now()

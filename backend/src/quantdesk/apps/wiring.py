@@ -85,10 +85,13 @@ from quantdesk.market_events.models import EventKind
 from quantdesk.market_events.ports import EventReader
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
+from quantdesk.ml.drift import ModelWatch
 from quantdesk.ml.errors import ModelInputError
+from quantdesk.ml.ports import ModelStore
 from quantdesk.ml.repository import SavedRuns
 from quantdesk.ml.rl_env import Fee
 from quantdesk.ml.service import ModelParts, ModelService
+from quantdesk.ml.serving import ModelSignals
 from quantdesk.notifications.channels import build_channels
 from quantdesk.notifications.models import Notice, Severity
 from quantdesk.notifications.service import NotificationService, Recipients
@@ -136,7 +139,7 @@ from quantdesk.validation.models import Subject
 from quantdesk.validation.repository import SavedFinals, SavedTrials, SavedValidations
 from quantdesk.validation.service import ValidationParts, ValidationService
 from quantdesk.validation.trials import TrialBook, returns_of
-from quantdesk.volatility.models import Measure
+from quantdesk.volatility.models import Measure, Quality
 from quantdesk.volatility.service import VolatilityService
 
 _LOGGER = logging.getLogger(__name__)
@@ -394,13 +397,16 @@ class KnownMeasures:
         }
     )
 
-    def __init__(self, volatility: VolatilityService, options: OptionsAnalyticsService) -> None:
+    def __init__(
+        self, volatility: VolatilityService, options: OptionsAnalyticsService, signals: ModelSignals
+    ) -> None:
         self._volatility = volatility
         self._options = options
+        self._signals = signals
 
     @property
     def names(self) -> frozenset[str]:
-        return self._VOLATILITY | self._OPTIONS | {"seasonality", "rotation"}
+        return self._VOLATILITY | self._OPTIONS | {"seasonality", "rotation", "model"}
 
     async def read(
         self, instrument_id: UUID, wanted: Collection[MeasureValue], view: View
@@ -428,7 +434,17 @@ class KnownMeasures:
                     instrument_id, item.benchmark, *base, as_of=view.as_of
                 )
                 result[item] = rotation.measure
+            if item.name == "model" and item.model is not None:
+                result[item] = await self._ask(item.model, instrument_id, view.as_of)
         return result
+
+    async def _ask(self, model_id: UUID, instrument_id: UUID, as_of: datetime) -> Measure:
+        """A model gives a number like any other measure. What becomes of it is decided by the strategy."""
+        answer = await self._signals.read(instrument_id, model_id, as_of)
+        if answer.value is None:
+            return Measure.missing("model", as_of, answer.reason)
+        value = answer.value
+        return Measure("model", value, 2 * value - 1, as_of, answer.known_at, answer.source, 1, Quality.GOOD)
 
 
 class StrategyEvents:
@@ -596,8 +612,9 @@ class Evidence:
 class StrategySubjects:
     """What a check has to know about a strategy."""
 
-    def __init__(self, strategies: StrategyService) -> None:
+    def __init__(self, strategies: StrategyService, models: ModelStore) -> None:
         self._strategies = strategies
+        self._models = models
 
     async def strategy_of(self, version_id: UUID) -> UUID:
         return (await self._strategies.get(version_id)).strategy_id
@@ -618,7 +635,24 @@ class StrategySubjects:
             version.instrument_ids,
             space.values_to_json(ready.values),
             tuple(_one_step_away(space, ready.values)),
+            await self._learned_until(version.document),
         )
+
+    async def _learned_until(self, document: Document) -> date | None:
+        """The last day that a model of this strategy has seen."""
+        found = [await self._models.model(key) for key in _models_in(json.loads(document.to_text()))]
+        return max((model.wish.end for model in found if model is not None), default=None)
+
+
+def _models_in(rules: object) -> Iterator[UUID]:
+    """Every model that is named anywhere in the rules."""
+    if isinstance(rules, dict):
+        if rules.get("measure") == "model" and "model" in rules:
+            yield UUID(str(rules["model"]))
+        rules = list(rules.values())
+    if isinstance(rules, list):
+        for part in rules:
+            yield from _models_in(part)
 
 
 def rules_hash(document: Document) -> str:
@@ -1127,6 +1161,7 @@ class Container:
     plans: PlanService
     model_parts: ModelParts
     models: ModelService
+    model_watch: ModelWatch
     portfolio: PortfolioService
     performance: PerformanceService
     daily: DailyFacts
@@ -1197,15 +1232,23 @@ def build_container(
     )
     options = LiveOptions(prices, login, instruments, livedata, max_price_age)
     bars = StoredBars(history, instruments, calendar, market_events, livedata)
-    measures = KnownMeasures(volatility, options_analytics)
+    features = FeatureService(database, clock, calendar, history, indicators, volatility, market_events)
+    lucky, version = float(settings.gates.random_data_test.max_false_pass_rate), code_version()
+    costs, saved_models = CostService.load(), SavedRuns(database)
+    model_parts = ModelParts(
+        saved_models, features, history, ShareFees(instruments, costs, clock), clock,
+        settings.gates.validation, lucky, version,
+    )  # fmt: skip
+    signals = ModelSignals(model_parts, saved_models, calendar)
+    measures = KnownMeasures(volatility, options_analytics, signals)
     strategy_events = StrategyEvents(market_events)
     evaluator = Evaluator(indicators, measures, strategy_events)
     runner = StrategyRunner(evaluator, bars, options, SavedActions(database))
-    evidence, version = Evidence(database), code_version()
+    evidence = Evidence(database)
     strategies = StrategyService(
         database, clock, Compiler(indicators, measures, instruments), runner, indicators, evidence
     )
-    subjects, limits = StrategySubjects(strategies), limits_hash(settings)
+    subjects, limits = StrategySubjects(strategies, saved_models), limits_hash(settings)
     finals = FinalTests(SavedFinals(database), subjects, clock)
     trials = TrialBook(SavedTrials(database), subjects, clock, version)
     backtests = BacktestService(
@@ -1226,7 +1269,7 @@ def build_container(
         )
     )
     portfolio = PortfolioService(database, clock, instruments, LiveMarks(livedata))
-    costs, daily = CostService.load(), DailyFacts(bars, history)
+    daily = DailyFacts(bars, history)
     brokers = BrokerService(
         database,
         clock,
@@ -1284,18 +1327,6 @@ def build_container(
             LiveList(livedata),
             slippage,
         )
-    )
-    features = FeatureService(database, clock, calendar, history, indicators, volatility, market_events)
-    lucky = float(settings.gates.random_data_test.max_false_pass_rate)
-    model_parts = ModelParts(
-        SavedRuns(database),
-        features,
-        history,
-        ShareFees(instruments, costs, clock),
-        clock,
-        settings.gates.validation,
-        lucky,
-        version,
     )
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
@@ -1372,7 +1403,8 @@ def build_container(
         emergency=emergency,
         features=features,
         model_parts=model_parts,
-        models=ModelService(model_parts),
+        models=ModelService(model_parts, saved_models),
+        model_watch=ModelWatch(model_parts, saved_models),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
     )

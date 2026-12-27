@@ -180,8 +180,9 @@ async def test_measures_of_the_analytics_can_be_used(container: Container) -> No
     (match,) = (await container.scanner.run(scan.id, as_of=NOW)).matches
     report = await container.volatility.report(share, SOURCE, "raw", as_of=NOW)  # type: ignore[arg-type]
     assert match.checks[0].left == report.historical.value
+    needs = {"rotation": {"benchmark": str(bench)}, "model": {"model": str(uuid4())}}
     for name in sorted(names):
-        operand = {"measure": name} | ({"benchmark": str(bench)} if name == "rotation" else {})
+        operand = {"measure": name} | needs.get(name, {})
         data = {"left": operand, "op": ">", "right": -1e9}
         scan = await container.scanner.save(draft([share], data), by=uuid4())
         result = await container.scanner.run(scan.id, as_of=NOW)

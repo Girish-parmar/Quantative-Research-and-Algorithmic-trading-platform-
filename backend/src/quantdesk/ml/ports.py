@@ -5,6 +5,7 @@ from typing import Protocol
 from uuid import UUID
 
 from quantdesk.features.models import FeatureRequest, FeatureTable, Leak
+from quantdesk.ml.model_store import ModelState, SavedModel
 from quantdesk.ml.models import ModelRun, Report, Wish
 from quantdesk.ml.rl_env import Fee
 
@@ -32,5 +33,24 @@ class RunStore(Protocol):
     async def tell(self, run_id: UUID, progress: float, now: datetime) -> bool:
         """False if somebody stopped it."""
 
-    async def finish(self, run_id: UUID, now: datetime, report: Report | None, problem: str) -> None: ...
+    async def finish(
+        self,
+        run_id: UUID,
+        now: datetime,
+        report: Report | None,
+        problem: str,
+        made: tuple[SavedModel, bytes] | None = None,
+    ) -> None:
+        """Saves the report and the model together, but nothing if somebody stopped the run."""
+
     async def stop(self, run_id: UUID, now: datetime) -> bool: ...
+
+
+class ModelStore(Protocol):
+    async def models(self) -> list[SavedModel]:
+        """The newest one first."""
+
+    async def model(self, model_id: UUID) -> SavedModel | None: ...
+    async def numbers(self, model_id: UUID) -> bytes: ...
+    async def leave(self, model_id: UUID, state: ModelState, reason: str, now: datetime) -> bool:
+        """An active model gets another state. There is no way back."""

@@ -74,6 +74,7 @@ class MeasureValue:
     name: str
     field: str = "value"
     benchmark: UUID | None = None
+    model: UUID | None = None
 
     def __str__(self) -> str:
         return self.name + ("" if self.field == "value" else f".{self.field}")
@@ -207,14 +208,18 @@ def _scalar(value: object) -> Scalar:
 
 
 def _measure(name: object, rest: Mapping[str, object]) -> Operand:
-    if not set(rest) <= {"field", "benchmark"}:
-        raise ConditionError("A measure has only 'field' and 'benchmark'.")
-    benchmark = rest.get("benchmark")
+    if not set(rest) <= {"field", "benchmark", "model"}:
+        raise ConditionError("A measure has only 'field', 'benchmark' and 'model'.")
+    benchmark = _id(rest.get("benchmark"), "The benchmark is not the ID of an instrument.")
+    model = _id(rest.get("model"), "This is not the ID of a model.")
+    return MeasureValue(_name(name), _name(rest.get("field", "value")), benchmark, model)
+
+
+def _id(value: object, problem: str) -> UUID | None:
     try:
-        found = None if benchmark is None else UUID(str(benchmark))
+        return None if value is None else UUID(str(value))
     except ValueError:
-        raise ConditionError("The benchmark is not the ID of an instrument.") from None
-    return MeasureValue(_name(name), _name(rest.get("field", "value")), found)
+        raise ConditionError(problem) from None
 
 
 _READERS = {"indicator": _indicator, "price": _price, "measure": _measure}
@@ -234,7 +239,8 @@ def operand_to_json(item: Operand) -> object:
         return {"price": item.column}
     if isinstance(item, MeasureValue):
         benchmark = {"benchmark": str(item.benchmark)} if item.benchmark else {}
-        return {"measure": item.name, "field": item.field, **benchmark}
+        model = {"model": str(item.model)} if item.model else {}
+        return {"measure": item.name, "field": item.field, **benchmark, **model}
     fixed = {"version": item.version} if item.version else {}
     parameters = {name: _plain(value) for name, value in item.parameters}
     return {"indicator": item.name, "output": item.output, **fixed, **parameters}
@@ -406,6 +412,10 @@ class ConditionEngine:
                 raise ConditionError(f"There is no measure called {item.name}.")
             if (item.name == "rotation") != (item.benchmark is not None):
                 raise ConditionError("Rotation needs a benchmark, and no other measure has one.")
+            if (item.name == "model") != (item.model is not None):
+                raise ConditionError(
+                    "The measure 'model' needs the ID of a model, and no other measure has one."
+                )
         if not isinstance(item, IndicatorValue):
             return item
         info = await self._indicators.info(item.name, item.version)

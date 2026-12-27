@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from quantdesk.core.domain import Permission, Principal, requires
 from quantdesk.features.models import FeatureKind, FeatureSpec
 from quantdesk.ml.labels import LONGEST, LabelKind, LabelSpec
+from quantdesk.ml.model_store import ModelState, SavedModel
 from quantdesk.ml.models import Method, MethodLine, ModelRun, Period, Report, RunState, TradingLine, Wish
 from quantdesk.ml.service import MOST_FEATURES, MOST_ITEMS, MOST_PARTS, MOST_SPREAD, ModelService
 
@@ -120,6 +121,39 @@ def _learned(found: Report) -> LearnedView:
     )  # fmt: skip
 
 
+class ModelView(BaseModel):
+    """A saved model. It gives a number to conditions, and it can do nothing else."""
+
+    id: UUID
+    number: int
+    run_id: UUID
+    method: Method
+    instrument_ids: list[UUID]
+    features: list[str]
+    first_day: date
+    learned_until: datetime
+    state: ModelState
+    reason: str
+    created_at: datetime
+    changed_at: datetime | None
+
+
+class RetireBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Annotated[str, Field(min_length=1, max_length=300)]
+
+
+def _saved(item: SavedModel) -> ModelView:
+    wish = item.wish
+    return ModelView(
+        id=item.id, number=item.number, run_id=item.run_id, method=item.method,
+        instrument_ids=list(wish.instrument_ids), features=[spec.name for spec in wish.features],
+        first_day=wish.start, learned_until=item.learned_until, state=item.state, reason=item.reason,
+        created_at=item.created_at, changed_at=item.changed_at,
+    )  # fmt: skip
+
+
 def models_router(service: ModelService) -> APIRouter:
     router = APIRouter(prefix="/api/v1/models", tags=["models"])
 
@@ -140,6 +174,22 @@ def models_router(service: ModelService) -> APIRouter:
     async def report(run_id: UUID) -> FoundView:
         item = await service.get(run_id)
         return FoundView(run=_view(item), report=None if item.report is None else _learned(item.report))
+
+    @router.get("")
+    @requires(Permission.VIEW)
+    async def models() -> list[ModelView]:
+        """Every run whose best model passed has saved it here."""
+        return [_saved(item) for item in await service.models()]
+
+    @router.get("/{model_id}")
+    @requires(Permission.VIEW)
+    async def model(model_id: UUID) -> ModelView:
+        return _saved(await service.model(model_id))
+
+    @router.post("/{model_id}/retire")
+    @requires(Permission.RESEARCH)
+    async def retire(model_id: UUID, body: RetireBody) -> ModelView:
+        return _saved(await service.retire(model_id, body.reason))
 
     @router.post("/runs/{run_id}/stop")
     @requires(Permission.RESEARCH)

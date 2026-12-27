@@ -18,6 +18,7 @@ from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.config import ValidationMarks
 from quantdesk.core.domain import Bar
 from quantdesk.core.errors import AppError
+from quantdesk.ml.model_store import ModelState, SavedModel
 from quantdesk.strategies.compiler import Compiler
 from quantdesk.strategies.schema import read
 from quantdesk.validation.holdout import FinalTests
@@ -197,13 +198,33 @@ class Tester:
         )  # fmt: skip
 
 
+class Models:
+    """What strategies use. A test puts its models here."""
+
+    def __init__(self) -> None:
+        self.items: dict[UUID, SavedModel] = {}
+
+    async def models(self) -> list[SavedModel]:
+        return list(self.items.values())
+
+    async def model(self, model_id: UUID) -> SavedModel | None:
+        return self.items.get(model_id)
+
+    async def numbers(self, model_id: UUID) -> bytes:
+        return b""
+
+    async def leave(self, model_id: UUID, state: ModelState, reason: str, now: datetime) -> bool:
+        return False
+
+
 class Desk:
     def __init__(self, bars: Sequence[Bar], *, fast: bool = False) -> None:
         self.clock = SimulatedClock(BEGIN + timedelta(days=1600))
         self.documents: dict[UUID, dict[str, Any]] = {}
         self.strategies = _Strategies()
         strategies: Any = self.strategies
-        subjects = StrategySubjects(strategies)
+        self.models = Models()
+        subjects = StrategySubjects(strategies, self.models)
         self.queue, self.attempts, self.finals = Queue(), Attempts(), Finals()
         self.trials = TrialBook(self.attempts, subjects, self.clock, "1")
         finals = FinalTests(self.finals, subjects, self.clock)
