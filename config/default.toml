@@ -47,3 +47,6 @@ min_free_disk = 0.10            # my choice
 
 [history]
 directory = "data/history"    # originals and checked bars; every file is protected by its fingerprint
+
+[brokers]
+directory = "data/brokers"    # the books of the simulated broker, apart from the database

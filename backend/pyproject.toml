@@ -32,7 +32,7 @@ packages = ["src/quantdesk"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests/integration", "tests/fixtures"]
+pythonpath = ["tests/integration", "tests/fixtures", "tests/contract"]
 addopts = "--strict-markers --strict-config --import-mode=importlib"
 filterwarnings = ["error"]
 anyio_mode = "auto"
@@ -54,7 +54,7 @@ known-first-party = ["quantdesk"]   # otherwise the order depends on which files
 [tool.mypy]
 strict = true
 files = ["src", "tests", "migrations"]
-mypy_path = "src:tests/integration:tests/fixtures"
+mypy_path = "src:tests/integration:tests/fixtures:tests/contract"
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]

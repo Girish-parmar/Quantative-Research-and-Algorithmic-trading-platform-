@@ -20,6 +20,7 @@ from quantdesk.access.models import Role
 from quantdesk.apps.middleware import install_middleware, permission_check
 from quantdesk.apps.scheduler import common_jobs, run_jobs
 from quantdesk.apps.wiring import Container, build_container
+from quantdesk.brokers.api import brokers_router
 from quantdesk.core.config import settings_from_environment
 from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import ErrorCode, SystemProblem
@@ -91,6 +92,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(options_router(container.options_analytics, container.clock))
     app.include_router(scanner_router(container.scanner))
     app.include_router(strategies_router(container.strategies))
+    app.include_router(brokers_router(container.brokers))
     app.include_router(portfolio_router(container.portfolio, container.clock))
     app.include_router(performance_router(container.performance))
     settings = container.settings

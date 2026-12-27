@@ -3,7 +3,7 @@
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -18,11 +18,16 @@ from quantdesk.access.crypto import SecretBox
 from quantdesk.access.errors import SecretUnreadableError
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
+from quantdesk.brokers.adapters.simulated import InFile, ShownPrice, SimulatedBroker
+from quantdesk.brokers.errors import ConnectionSettingsError
+from quantdesk.brokers.models import BrokerName
+from quantdesk.brokers.ports import BrokerPort
+from quantdesk.brokers.service import BrokerService, Builder, Login, Names
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import OrderLimits, RedisSettings, Settings
 from quantdesk.core.database import Database
-from quantdesk.core.domain import Bar, Side, Timeframe, TradingCalendar
+from quantdesk.core.domain import Bar, Quote, Side, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
@@ -36,7 +41,7 @@ from quantdesk.history.store import HistoryStore
 from quantdesk.indicators.models import Bars
 from quantdesk.indicators.sandbox import Sandbox
 from quantdesk.indicators.service import IndicatorService
-from quantdesk.instruments.models import Kind
+from quantdesk.instruments.models import Instrument, Kind, Source
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.livedata.models import PriceStatus
@@ -62,7 +67,7 @@ from quantdesk.scanner.service import ScannerService
 from quantdesk.settings.service import SettingsService
 from quantdesk.slippage.errors import IlliquidError
 from quantdesk.slippage.liquidity import Limits, check_liquidity
-from quantdesk.slippage.models import Market
+from quantdesk.slippage.models import START_K, Market, SquareRootImpact, expected_price
 from quantdesk.slippage.service import SlippageService
 from quantdesk.strategies.compiler import Compiler
 from quantdesk.strategies.evaluator import Evaluator
@@ -79,50 +84,9 @@ _NEW_YORK = ZoneInfo("America/New_York")
 _QUARTER = timedelta(days=100)
 _FIRST_DAY = datetime(2000, 1, 1, tzinfo=_NEW_YORK)
 """The calendar of trading days begins here."""
+_MOST_CASH = 100_000_000
+"""Of a simulated account (my choice)."""
 ALPACA_KEY, ALPACA_SECRET = "alpaca.paper.key", "alpaca.paper.secret"
-
-
-@dataclass(frozen=True)
-class Container:
-    settings: Settings
-    clock: Clock
-    database: Database
-    redis: Redis
-    bus: EventBus
-    user_settings: SettingsService
-    access: AccessService
-    secrets: SecretStore
-    audit: AuditTrail
-    users: UserService
-    risk: RiskService
-    instruments: InstrumentService
-    calendar: TradingCalendar
-    market_events: MarketEventService
-    history: HistoryService
-    downloads: Downloads
-    max_price_age: timedelta
-    livedata: LiveDataService
-    costs: CostService
-    slippage: SlippageService
-    price_source: PriceSource | None
-    """None until a broker is connected (T064, T065). Until then every price is missing."""
-    http: AsyncClient
-    parameters: ParameterService
-    indicators: IndicatorService
-    volatility: VolatilityService
-    features: FeatureService
-    options_analytics: OptionsAnalyticsService
-    scanner: ScannerService
-    strategies: StrategyService
-    portfolio: PortfolioService
-    performance: PerformanceService
-    notifications: NotificationService
-    operations: OperationsService
-
-    async def close(self) -> None:
-        await self.http.aclose()
-        await self.redis.aclose()
-        await self.database.close()
 
 
 def _register_secrets(settings: Settings) -> None:
@@ -434,6 +398,139 @@ class NoEvidence:
         return False
 
 
+@dataclass(frozen=True, slots=True)
+class Daily:
+    """How much is traded on a normal day, and how far the price moves. None if it is not known."""
+
+    volume: Decimal | None = None
+    volatility: Decimal | None = None
+
+
+class DailyFacts:
+    """The last month of saved daily bars. Old or missing data gives no answer."""
+
+    _DAYS = 21
+    _MOST_BEHIND = 3
+
+    def __init__(self, bars: StoredBars, history: HistoryService) -> None:
+        self._bars = bars
+        self._history = history
+        self._known: dict[tuple[UUID, date], Daily] = {}
+
+    async def of(self, instrument_id: UUID, as_of: datetime) -> Daily:
+        """What was found is kept for the day, because it is asked for at every price."""
+        key = (instrument_id, as_of.astimezone(_NEW_YORK).date())
+        if key not in self._known:
+            found = await self._read(instrument_id, as_of)
+            if found.volume is None:
+                return found
+            self._known[key] = found
+        return self._known[key]
+
+    async def _read(self, instrument_id: UUID, as_of: datetime) -> Daily:
+        batches = [
+            batch
+            for batch in await self._history.batches(instrument_id)
+            if batch.accepted and batch.series.timeframe is Timeframe.D1
+        ]
+        if not batches:
+            return Daily()
+        series = max(batches, key=lambda batch: batch.created_at).series
+        (view,) = await self._bars.recent(
+            [instrument_id], Timeframe.D1, series.source, series.adjustment, self._DAYS, as_of=as_of
+        )
+        close, volume = view.bars.close[-self._DAYS :], view.bars.volume[-self._DAYS :]
+        if view.problem or view.behind > self._MOST_BEHIND or len(close) < self._DAYS or close.min() <= 0:
+            return Daily()
+        spread = float(np.std(np.diff(np.log(close)), ddof=1))
+        return Daily(Decimal(int(volume.mean())), Decimal(str(round(spread, 6))))
+
+
+class UsualCosts:
+    """What the simulated broker charges: the price lists of the real brokers and our slippage model."""
+
+    def __init__(self, costs: CostService, daily: DailyFacts) -> None:
+        self._costs = costs
+        self._daily = daily
+        self._shown = ShownPrice()
+
+    async def price(self, item: Instrument, side: Side, quantity: Decimal, quote: Quote) -> Decimal | None:
+        shown = await self._shown.price(item, side, quantity, quote)
+        known = await self._daily.of(item.id, quote.quoted_at)
+        if shown is None or not known.volume or known.volatility is None:
+            return shown
+        market = Market(quote.bid, quote.ask, known.volume, known.volatility)
+        return expected_price(SquareRootImpact(START_K), side, quantity, market, item.tick_size)
+
+    async def fees(
+        self, item: Instrument, side: Side, quantity: Decimal, price: Decimal, at: datetime
+    ) -> Decimal | None:
+        broker = "ibkr" if item.kind is Kind.FUTURE else "alpaca"
+        day = at.astimezone(_NEW_YORK).date()
+        return self._costs.total([self._costs.order(broker, item, side, quantity, price, day)])
+
+
+def _simulated(settings: Settings, clock: Clock, instruments: InstrumentReader, terms: UsualCosts) -> Builder:
+    async def build(account_id: UUID, login: Login) -> BrokerPort:
+        try:
+            cash = Decimal(login["cash"])
+        except (KeyError, InvalidOperation):
+            cash = Decimal(0)
+        if set(login) != {"cash"} or not cash.is_finite() or not 0 < cash <= _MOST_CASH:
+            raise ConnectionSettingsError("Give the simulated broker the amount of cash it starts with.")
+        books = InFile(settings.brokers.directory / f"{account_id}.json")
+        books.create(cash)
+        return SimulatedBroker(account_id, clock, Names(instruments, Source.OWN, clock), books, terms)
+
+    return build
+
+
+@dataclass(frozen=True)
+class Container:
+    settings: Settings
+    clock: Clock
+    database: Database
+    redis: Redis
+    bus: EventBus
+    user_settings: SettingsService
+    access: AccessService
+    secrets: SecretStore
+    audit: AuditTrail
+    users: UserService
+    risk: RiskService
+    instruments: InstrumentService
+    calendar: TradingCalendar
+    market_events: MarketEventService
+    history: HistoryService
+    downloads: Downloads
+    max_price_age: timedelta
+    livedata: LiveDataService
+    costs: CostService
+    slippage: SlippageService
+    price_source: PriceSource | None
+    """None until a broker is connected (T064, T065). Until then every price is missing."""
+    http: AsyncClient
+    parameters: ParameterService
+    indicators: IndicatorService
+    volatility: VolatilityService
+    features: FeatureService
+    options_analytics: OptionsAnalyticsService
+    scanner: ScannerService
+    strategies: StrategyService
+    portfolio: PortfolioService
+    performance: PerformanceService
+    daily: DailyFacts
+    brokers: BrokerService
+    notifications: NotificationService
+    operations: OperationsService
+
+    async def close(self) -> None:
+        await self.brokers.close()
+        await self.http.aclose()
+        await self.redis.aclose()
+        await self.database.close()
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -475,6 +572,13 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     minutes = RecentMinutes(alpaca, instruments, clock)
     livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
     portfolio = PortfolioService(database, clock, instruments, LiveMarks(livedata))
+    costs, daily = CostService.load(), DailyFacts(bars, history)
+    brokers = BrokerService(
+        database,
+        clock,
+        secrets,
+        {BrokerName.SIMULATED: _simulated(settings, clock, instruments, UsualCosts(costs, daily))},
+    )
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -500,7 +604,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         downloads=Downloads(database, clock, instruments, history, {"alpaca": alpaca}),
         max_price_age=max_price_age,
         livedata=livedata,
-        costs=CostService.load(),
+        costs=costs,
         slippage=SlippageService(database, instruments, settings.order_limits),
         price_source=None,
         http=http,
@@ -521,6 +625,8 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         performance=PerformanceService(
             database, clock, calendar, portfolio, instruments, MinutePrices(livedata, clock)
         ),
+        daily=daily,
+        brokers=brokers,
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
