@@ -227,6 +227,12 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-219 | 2026-12-27 | T071 | The final test has three marks: at least one closed trade, a return above zero after costs, and the owner's largest fall (my choice). | One year has too few trades for the other marks. It only confirms. |
 | D-220 | 2026-12-27 | T071 | "Validated" needs a passed final test with today's pass marks and limits. A version can only trade on paper with the values that passed. | Other values were never tested on fresh prices. |
 | D-221 | 2026-12-27 | T071 | The 200 random series are tested with the fast version. | It has no costs, so it passes at least as often as the real one. The real one would take many minutes. |
+| D-222 | 2026-12-27 | T072 | A search has at most 500 attempts (my choice). A full grid that is larger is refused and not cut. | More attempts find more luck. A cut grid would hide which part was never tried. |
+| D-223 | 2026-12-27 | T072 | The score is the Sharpe ratio after costs. A setting with fewer than 10 closed trades gets none (my choice). | One lucky trade must not win. |
+| D-224 | 2026-12-27 | T072 | The clever search ("bayes") is a Gaussian process with expected improvement, written with numpy. The first 8 attempts are by chance, and a failure counts like the worst result. | No new library for about 40 lines. |
+| D-225 | 2026-12-27 | T072 | A walk forward chooses on the first half of the days, uses the choice on the next eighth, and chooses again, four times, with one day between (my choice). It leaves out the costs of the change to another setting. | It shows what the search would have found on days that it did not know. |
+| D-226 | 2026-12-27 | T072 | After the final test of a strategy no search and no check of it is possible. A search that was waiting ends without an attempt. | "Do not tune after seeing the final test." |
+| D-227 | 2026-12-27 | T072 | A search with the fast version is allowed. The check afterwards always uses the whole loop. | It is about 60 times faster. It never counts as a test. |
 
 ## Library licences
 

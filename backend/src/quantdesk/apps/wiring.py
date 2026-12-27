@@ -89,6 +89,8 @@ from quantdesk.notifications.models import Notice, Severity
 from quantdesk.notifications.service import NotificationService, Recipients
 from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
+from quantdesk.optimize.repository import SavedOptimizations
+from quantdesk.optimize.service import OptimizeParts, OptimizeService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.orders.repository import SavedOrders
 from quantdesk.orders.service import OrderParts, OrderService
@@ -591,8 +593,11 @@ class StrategySubjects:
     async def strategy_of(self, version_id: UUID) -> UUID:
         return (await self._strategies.get(version_id)).strategy_id
 
+    async def space_of(self, version_id: UUID) -> Space:
+        return (await self._strategies.get(version_id)).document.space
+
     async def written(self, version_id: UUID, values: Mapping[str, object]) -> str:
-        return (await self._strategies.get(version_id)).document.space.values_to_json(values)
+        return (await self.space_of(version_id)).values_to_json(values)
 
     async def about(self, version_id: UUID, values: Mapping[str, object]) -> Subject:
         version = await self._strategies.get(version_id)
@@ -1020,6 +1025,7 @@ class Container:
     strategies: StrategyService
     backtests: BacktestService
     validations: ValidationService
+    optimizations: OptimizeService
     portfolio: PortfolioService
     performance: PerformanceService
     daily: DailyFacts
@@ -1225,6 +1231,11 @@ def build_container(
             BacktestParts(SavedBacktests(database), strategies, finals, trials, clock, version, limits)
         ),
         validations=validations,
+        optimizations=OptimizeService(
+            OptimizeParts(
+                SavedOptimizations(database), subjects, subjects, trials, finals, clock, version, limits
+            )
+        ),
         portfolio=portfolio,
         performance=PerformanceService(
             database, clock, calendar, portfolio, instruments, MinutePrices(livedata, clock)

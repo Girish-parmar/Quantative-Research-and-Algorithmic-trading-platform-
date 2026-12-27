@@ -17,6 +17,7 @@ from quantdesk.backtest.ports import Take, Tell
 from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.config import ValidationMarks
 from quantdesk.core.domain import Bar
+from quantdesk.core.errors import AppError
 from quantdesk.strategies.compiler import Compiler
 from quantdesk.strategies.schema import read
 from quantdesk.validation.holdout import FinalTests
@@ -176,7 +177,11 @@ class Tester:
 
     async def trial(self, setup: Setup, source_id: UUID, tell: Tell) -> Result:
         trial_id = await self.desk.trials.begin(setup, source_id)
-        result = await self.test(setup, tell)
+        try:
+            result = await self.test(setup, tell)
+        except AppError as error:
+            await self.desk.trials.end(trial_id, None, error.message)
+            raise
         await self.desk.trials.end(trial_id, result, "")
         return result
 

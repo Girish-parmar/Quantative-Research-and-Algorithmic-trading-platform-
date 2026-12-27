@@ -29,6 +29,7 @@ from quantdesk.history.models import Adjustment, Series
 from quantdesk.indicators.models import Bars, IndicatorInfo, Values
 from quantdesk.indicators.ports import IndicatorReader
 from quantdesk.market_events.models import MarketEvent
+from quantdesk.optimize.service import OptimizeWorker
 from quantdesk.orders.repository import OrdersInMemory
 from quantdesk.orders.service import OrderParts, OrderService
 from quantdesk.risk.models import Facts, units_of
@@ -391,10 +392,12 @@ def backtest_worker(container: Container) -> BacktestWorker:
 def research_jobs(container: Container) -> list[Job]:
     tester = backtest_worker(container)
     checks = ValidationWorker(container.validations, tester)
+    searches = OptimizeWorker(container.optimizations, tester)
     return [
         *common_jobs(container, "research"),
         Job("backtests", _SECOND, tester.run_next, limit=None),
         Job("validations", _SECOND, checks.run_next, limit=None),
+        Job("optimizations", _SECOND, searches.run_next, limit=None),
     ]
 
 
