@@ -1,6 +1,8 @@
 """The only place where adapters are chosen and connected."""
 
 import asyncio
+import json
+import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -17,20 +19,22 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
-from quantdesk.access.errors import SecretUnreadableError
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
+from quantdesk.brokers.adapters.alpaca import AlpacaBroker, read_keys
 from quantdesk.brokers.adapters.simulated import InFile, ShownPrice, SimulatedBroker
 from quantdesk.brokers.errors import ConnectionSettingsError
 from quantdesk.brokers.models import BrokerName
 from quantdesk.brokers.ports import BrokerPort, InstrumentBook
-from quantdesk.brokers.service import BrokerService, Builder, Login, Names
+from quantdesk.brokers.repository import BrokerRepository
+from quantdesk.brokers.service import BrokerService, Builder, Login, Names, label
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import OrderLimits, RedisSettings, Settings
 from quantdesk.core.database import Database
 from quantdesk.core.domain import Bar, Mode, OrderIntent, Quote, Side, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
+from quantdesk.core.ids import new_id
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.costs.service import CostService
@@ -42,18 +46,20 @@ from quantdesk.execution.service import OrderPlanner
 from quantdesk.features.service import FeatureService
 from quantdesk.history.models import Adjustment, Columns
 from quantdesk.history.ports import HistorySource
-from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
+from quantdesk.history.providers.alpaca import AlpacaHistory
 from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
 from quantdesk.indicators.models import Bars
 from quantdesk.indicators.sandbox import Sandbox
 from quantdesk.indicators.service import IndicatorService
-from quantdesk.instruments.models import Instrument, Kind, Source
+from quantdesk.instruments.errors import InstrumentError
+from quantdesk.instruments.models import Instrument, Kind, OptionName, Source
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.livedata.aggregator import LIVE_TIMEFRAMES
-from quantdesk.livedata.models import PriceStatus
+from quantdesk.livedata.models import LivePrice, PriceStatus
 from quantdesk.livedata.ports import PriceSource
+from quantdesk.livedata.providers.alpaca import AlpacaPrices, OptionPrice
 from quantdesk.livedata.service import LiveDataService
 from quantdesk.market_events.models import EventKind
 from quantdesk.market_events.ports import EventReader
@@ -95,6 +101,7 @@ from quantdesk.users.service import UserService
 from quantdesk.volatility.models import Measure
 from quantdesk.volatility.service import VolatilityService
 
+_LOGGER = logging.getLogger(__name__)
 _REDIS_SECONDS = 5
 _NEW_YORK = ZoneInfo("America/New_York")
 _QUARTER = timedelta(days=100)
@@ -102,7 +109,6 @@ _FIRST_DAY = datetime(2000, 1, 1, tzinfo=_NEW_YORK)
 """The calendar of trading days begins here."""
 _MOST_CASH = 100_000_000
 """Of a simulated account (my choice)."""
-ALPACA_KEY, ALPACA_SECRET = "alpaca.paper.key", "alpaca.paper.secret"
 
 
 def _register_secrets(settings: Settings) -> None:
@@ -133,20 +139,34 @@ def _owners(access: AccessService) -> Recipients:
     return owners
 
 
-def _alpaca_keys(secrets: SecretStore) -> Keys:
-    """The owner saves them in the app (T064). They are read each time, so a new key works at once."""
+class AlpacaLogin:
+    """The keys of the connected paper account also give prices. They are read each time."""
 
-    async def keys() -> tuple[str, str]:
-        try:
-            return await secrets.read(ALPACA_KEY), await secrets.read(ALPACA_SECRET)
-        except SecretUnreadableError as error:
+    def __init__(self, database: Database, secrets: SecretStore) -> None:
+        self._database = database
+        self._secrets = secrets
+
+    async def account(self) -> UUID | None:
+        async with self._database.transaction() as session:
+            found = await BrokerRepository(session).all()
+        return next((c.account_id for c in found if c.broker is BrokerName.ALPACA and not c.locked), None)
+
+    async def keys(self) -> tuple[str, str]:
+        account_id = await self.account()
+        if account_id is None:
             raise BrokerError(
                 "There are no Alpaca keys yet.",
-                action="Add the keys of your paper account first.",
+                action="Connect your Alpaca paper account first.",
                 code=ErrorCode.BROKER_LOGIN_NEEDED,
-            ) from error
+            )
+        return read_keys(_known_secrets(json.loads(await self._secrets.read(label(account_id)))))
 
-    return keys
+
+def _known_secrets(login: Mapping[str, str]) -> Mapping[str, str]:
+    """No part of a login may appear in the logs."""
+    for value in login.values():
+        register_secret(value)
+    return login
 
 
 class RecentMinutes:
@@ -392,11 +412,88 @@ class StrategyEvents:
         return "unknown" if wanted in self._FIXED_DATES else "none"
 
 
-class NoOptionQuotes:
-    """Until a broker is connected (T064, T065) there are no live option prices, so no contract is chosen."""
+class LiveOptions:
+    """The options of one share with prices and Greeks. New contracts are added to our list."""
+
+    _DAYS = timedelta(days=100)
+    _RANGE = Decimal("0.3")
+    """Strikes up to 30% away from the price of the share (my choice)."""
+    _KEEP = timedelta(seconds=10)
+    _TICK = Decimal("0.05")
+    """Allowed for every option below 3 dollars. The exact step of each contract is UNVERIFIED (U-023)."""
+
+    def __init__(
+        self,
+        prices: AlpacaPrices,
+        login: AlpacaLogin,
+        instruments: InstrumentService,
+        livedata: LiveDataService,
+        max_age: timedelta,
+    ) -> None:
+        self._prices = prices
+        self._login = login
+        self._instruments = instruments
+        self._livedata = livedata
+        self._max_age = max_age
+        self._kept: dict[UUID, tuple[datetime, dict[UUID, tuple[Instrument, OptionPrice]]]] = {}
 
     async def quotes(self, underlying_id: UUID, as_of: datetime) -> Sequence[OptionQuote]:
-        return ()
+        found = []
+        for item, price in (await self.chain(underlying_id, as_of)).values():
+            if item.right is None or item.expiry is None or item.strike is None:
+                continue
+            is_new = as_of - price.quoted_at <= self._max_age
+            bid, ask = (price.bid, price.ask) if is_new else (None, None)
+            found.append(OptionQuote(item.id, item.right, item.expiry, item.strike, bid, ask, price.delta))
+        return found
+
+    async def chain(self, underlying_id: UUID, as_of: datetime) -> dict[UUID, tuple[Instrument, OptionPrice]]:
+        """Nothing if there is no answer. Then no contract is chosen, and risk knows no Greeks."""
+        kept = self._kept.get(underlying_id)
+        if kept is not None and timedelta(0) <= as_of - kept[0] < self._KEEP:
+            return kept[1]
+        try:
+            found = await self._read(underlying_id, as_of)
+        except (BrokerError, InstrumentError):
+            _LOGGER.warning("options.no_prices", exc_info=True)
+            found = {}
+        self._kept[underlying_id] = as_of, found
+        return found
+
+    async def _read(self, underlying_id: UUID, as_of: datetime) -> dict[UUID, tuple[Instrument, OptionPrice]]:
+        middle = next(
+            (_middle(p.price) for p in await self._livedata.prices() if p.instrument_id == underlying_id),
+            None,
+        )
+        if middle is None or await self._login.account() is None:
+            return {}
+        share = await self._instruments.to_symbol(underlying_id, Source.ALPACA, as_of)
+        today = as_of.astimezone(_NEW_YORK).date()
+        strikes = middle * (1 - self._RANGE), middle * (1 + self._RANGE)
+        prices = await self._prices.chain(share, today, today + self._DAYS, *strikes)
+        known = {item.symbol: item for item in await self._contracts(underlying_id, as_of)}
+        new = [self._contract(p.symbol, underlying_id, as_of) for p in prices if p.symbol not in known]
+        usual = [item for item in new if OptionName.parse(item.symbol).root == share.replace(".", "")]
+        if usual:
+            await self._instruments.add_many([(item, {Source.ALPACA: item.symbol}) for item in usual])
+            known |= {item.symbol: item for item in usual}
+        return {known[p.symbol].id: (known[p.symbol], p) for p in prices if p.symbol in known}
+
+    async def _contracts(self, underlying_id: UUID, as_of: datetime) -> Sequence[Instrument]:
+        return (await self._instruments.chain(underlying_id, as_of)).contracts
+
+    def _contract(self, symbol: str, underlying_id: UUID, now: datetime) -> Instrument:
+        name = OptionName.parse(symbol)
+        return Instrument(
+            new_id(), Kind.OPTION, symbol, "OPRA", "USD", Decimal(100), self._TICK, now, None, underlying_id,
+            name.expiry, name.strike, name.right,
+        )  # fmt: skip
+
+
+def _middle(price: LivePrice | None) -> Decimal | None:
+    if price is None or price.bid is None or price.ask is None:
+        return None
+    return (price.bid + price.ask) / 2
 
 
 class LiveMarks:
@@ -519,7 +616,7 @@ def _price_list(item: Instrument, broker: BrokerName = BrokerName.SIMULATED) -> 
 
 
 class LiveFacts:
-    """What risk needs to know of the market. Greeks and margins join with the first broker (T064, T065)."""
+    """What risk needs to know of the market. Futures margins join with T065."""
 
     _USABLE = frozenset({PriceStatus.FRESH, PriceStatus.STALE})
     """Risk looks at the age itself."""
@@ -531,7 +628,9 @@ class LiveFacts:
         daily: DailyFacts,
         costs: CostService,
         brokers: BrokerService,
+        options: LiveOptions,
     ) -> None:
+        self._options = options
         self._livedata = livedata
         self._instruments = instruments
         self._daily = daily
@@ -550,8 +649,15 @@ class LiveFacts:
             usable = watched.status in self._USABLE
             volume = (await self._daily.of(item.id, as_of)).volume
             bid, ask = (price.bid, price.ask) if usable else (None, None)
-            found[item.id] = Facts(item, bid, ask, price.priced_at, volume)
+            delta, gamma = await self._greeks(item, as_of)
+            found[item.id] = Facts(item, bid, ask, price.priced_at, volume, delta, gamma)
         return found
+
+    async def _greeks(self, item: Instrument, as_of: datetime) -> tuple[Decimal | None, Decimal | None]:
+        if item.kind is not Kind.OPTION or item.underlying_id is None:
+            return None, None
+        _, price = (await self._options.chain(item.underlying_id, as_of)).get(item.id, (item, None))
+        return (price.delta, price.gamma) if price else (None, None)
 
     async def daily_volatility(self, instrument_id: UUID, as_of: datetime) -> Decimal | None:
         return (await self._daily.of(instrument_id, as_of)).volatility
@@ -679,7 +785,15 @@ def broker_builders(
     settings: Settings, clock: Clock, book_of: BookOf, terms: UsualCosts
 ) -> dict[BrokerName, Builder]:
     """The trader and the watchdog each make their own connections with them."""
-    return {BrokerName.SIMULATED: _simulated(settings, clock, book_of(Source.OWN), terms)}
+
+    async def alpaca(account_id: UUID, login: Mapping[str, str]) -> BrokerPort:
+        names = book_of(Source.ALPACA)
+        return AlpacaBroker(account_id, _known_secrets(login), clock, names, address=settings.brokers.alpaca)
+
+    return {
+        BrokerName.SIMULATED: _simulated(settings, clock, book_of(Source.OWN), terms),
+        BrokerName.ALPACA: alpaca,
+    }
 
 
 def _simulated(settings: Settings, clock: Clock, book: InstrumentBook, terms: UsualCosts) -> Builder:
@@ -719,8 +833,9 @@ class Container:
     livedata: LiveDataService
     costs: CostService
     slippage: SlippageService
-    price_source: PriceSource | None
-    """None until a broker is connected (T064, T065). Until then every price is missing."""
+    price_source: PriceSource
+    alpaca_login: AlpacaLogin
+    """Without it there are no live prices, and every price is missing."""
     http: AsyncClient
     parameters: ParameterService
     indicators: IndicatorService
@@ -777,15 +892,25 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         EntrySize(settings.order_limits),
     )
     secrets, http = SecretStore(database, clock, box), AsyncClient()
+    login = AlpacaLogin(database, secrets)
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
-    alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
+    alpaca = AlpacaHistory(http, login.keys, calendar, clock)
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
     minutes = RecentMinutes(alpaca, instruments, clock)
     livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
+    prices = AlpacaPrices(
+        http,
+        login.keys,
+        Names(instruments, Source.ALPACA, clock),
+        clock,
+        stock_feed=settings.live_prices.stock_feed,
+        option_feed=settings.live_prices.option_feed,
+    )
+    options = LiveOptions(prices, login, instruments, livedata, max_price_age)
     bars = StoredBars(history, instruments, calendar, market_events, livedata)
     measures = KnownMeasures(volatility, options_analytics)
     evaluator = Evaluator(indicators, measures, StrategyEvents(market_events))
-    runner = StrategyRunner(evaluator, bars, NoOptionQuotes(), SavedActions(database))
+    runner = StrategyRunner(evaluator, bars, options, SavedActions(database))
     strategies = StrategyService(
         database, clock, Compiler(indicators, measures, instruments), runner, indicators, NoEvidence()
     )
@@ -806,7 +931,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         clock,
     )
     ask = settings.risk_limits.live.require_approval_per_order
-    facts = LiveFacts(livedata, instruments, daily, costs, brokers)
+    facts = LiveFacts(livedata, instruments, daily, costs, brokers, options)
     emergency = EmergencyService(
         database,
         clock,
@@ -866,7 +991,8 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         livedata=livedata,
         costs=costs,
         slippage=slippage,
-        price_source=None,
+        price_source=prices,
+        alpaca_login=login,
         http=http,
         parameters=ParameterService(database, clock),
         volatility=volatility,

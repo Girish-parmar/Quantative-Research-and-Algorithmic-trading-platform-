@@ -6,6 +6,8 @@ from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
 from pathlib import Path
+from typing import Any
+from uuid import UUID
 
 import pytest
 from order_samples import ACCOUNT, ACME, MINUTE, OTHER, Desk, intent
@@ -64,6 +66,41 @@ async def test_risk_decides_first(desk: Desk) -> None:
     found = await desk.broker.find(shrunk.id)
     assert found is not None
     assert found.legs == shrunk.intent.legs
+    assert await desk.at_broker() == 1
+
+
+@pytest.mark.parametrize("place", ["before the question", "after a refusal", "after a yes", "for the owner"])
+async def test_another_process_was_faster(desk: Desk, monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+    """While this one still thinks, the other one has sent the same order."""
+    wish, decide, began = intent(1000), desk.risk.decide, False
+
+    async def other_first(*given: Any) -> Any:
+        nonlocal began
+        if began:
+            return await decide(*given)
+        began = True
+        mine = await decide(*given)
+        assert (await desk.orders.place(wish)).state is S.ACCEPTED
+        desk.ask_owner = place == "for the owner"
+        # after the order of the other one there is no money left, so risk says no
+        return await decide(*given) if place == "after a refusal" else mine
+
+    async def stops(_: UUID) -> str:
+        nonlocal began
+        if began:
+            return ""
+        began = True
+        assert (await desk.orders.place(wish)).state is S.ACCEPTED
+        return "stopped"
+
+    if place == "before the question":
+        monkeypatch.setattr(desk.safety, "stops", stops)
+    else:
+        monkeypatch.setattr(desk.risk, "decide", other_first)
+    order = await desk.orders.place(wish)
+    found = await desk.broker.find(order.id)
+    assert found is not None
+    assert (order.state, order.intent.legs) == (S.ACCEPTED, found.legs)
     assert await desk.at_broker() == 1
 
 

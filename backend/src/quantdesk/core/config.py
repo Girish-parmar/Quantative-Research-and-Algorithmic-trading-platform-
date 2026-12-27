@@ -119,6 +119,12 @@ class HistorySettings(_Section):
 
 class BrokerSettings(_Section):
     directory: Path
+    alpaca: str
+
+
+class LivePriceSettings(_Section):
+    stock_feed: Literal["iex", "sip"]
+    option_feed: Literal["indicative", "opra"]
 
 
 class EmergencySettings(_Section):
@@ -186,6 +192,7 @@ class Settings(_Section):
     history: HistorySettings
     brokers: BrokerSettings
     emergency: EmergencySettings
+    live_prices: LivePriceSettings
     order_limits: OrderLimits
     risk_limits: RiskLimits
 

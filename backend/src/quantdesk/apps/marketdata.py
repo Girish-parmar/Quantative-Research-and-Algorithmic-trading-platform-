@@ -5,18 +5,21 @@ from functools import partial
 
 from quantdesk.apps.scheduler import Job, common_jobs, start
 from quantdesk.apps.wiring import Container
-from quantdesk.livedata.ports import PriceSource
 
 _PAUSE = timedelta(seconds=5)
 
 
 def marketdata_jobs(container: Container) -> list[Job]:
     jobs = common_jobs(container, "marketdata")
-    source: PriceSource | None = container.price_source
-    if source is not None:
-        # It reconnects by itself, so it has no limit. The job starts it again if it ever ends.
-        jobs.append(Job("live prices", _PAUSE, partial(container.livedata.run, source), limit=None))
+    # It reconnects by itself, so it has no limit. The job starts it again if it ever ends.
+    jobs.append(Job("live prices", _PAUSE, partial(live_prices, container), limit=None))
     return jobs
+
+
+async def live_prices(container: Container) -> None:
+    """Prices come from the connected Alpaca account. Until there is one, this waits."""
+    if await container.alpaca_login.account() is not None:
+        await container.livedata.run(container.price_source)
 
 
 if __name__ == "__main__":

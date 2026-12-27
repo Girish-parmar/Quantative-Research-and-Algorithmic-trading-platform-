@@ -230,7 +230,9 @@ class BrokerContract:
 
     async def test_replace_changes_only_the_price(self, bench: Bench) -> None:
         if not (await bench.broker.capabilities(ACCOUNT)).can_replace:
-            pytest.skip("this broker cannot replace an order")
+            with pytest.raises(BrokerRejectedError):
+                await bench.broker.replace("qd-1", D("99.50"))
+            return
         await bench.quote(ACME, "100", "101")
         one = order((ACME, 10), limit="99")
         await bench.broker.submit(one, one.id)

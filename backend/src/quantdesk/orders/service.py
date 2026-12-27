@@ -205,20 +205,22 @@ class OrderService:
             return await self._change(order.id, lambda now, _: self._refused(now, reason))
 
         def accept(now: SavedOrder, _: object) -> SavedOrder:
+            if now.state not in _NOT_SENT:
+                return now
             if now.state is S.CREATED:
                 now = move(now, S.APPROVED, self._clock.now())
             return replace(now, intent=approved.intent)
 
         order = await self._change(order.id, accept)
+        if order.state not in _NOT_SENT:
+            return order
         if order.approved_by is None and parts.ask_owner(order.intent):
             return await self._move(order.id, S.WAITING_FOR_OWNER)
         try:
             return await self._router.send(order, approved)
         except AppError as error:  # nothing was sent, or somebody else is sending it
             reason = error.message
-            return await self._change(
-                order.id, lambda now, _: self._refused(now, reason) if now.state in _NOT_SENT else now
-            )
+            return await self._change(order.id, lambda now, _: self._refused(now, reason))
 
     def _reader(self, planned_loss: Decimal | None = None) -> AccountSnapshot:
         parts = self._parts
@@ -229,6 +231,8 @@ class OrderService:
         return await self._reader().blocked(account_id, self._clock.now())
 
     def _refused(self, order: SavedOrder, reason: str) -> SavedOrder:
+        if order.state not in _NOT_SENT:  # another process was faster and has sent it
+            return order
         moment = self._clock.now()
         if order.state is S.APPROVED:  # the table has no direct way
             order = move(order, S.WAITING_FOR_OWNER, moment)

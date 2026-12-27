@@ -33,6 +33,12 @@ class InstrumentService:
         async with self._change() as session:
             await self._add(session, item, symbols)
 
+    async def add_many(self, items: Sequence[tuple[Instrument, Mapping[Source, str]]]) -> None:
+        """All of them or none."""
+        async with self._change() as session:
+            for item, symbols in items:
+                await self._add(session, item, symbols)
+
     @staticmethod
     async def _add(session: AsyncSession, item: Instrument, symbols: Mapping[Source, str]) -> None:
         await InstrumentRepository(session).add(item)

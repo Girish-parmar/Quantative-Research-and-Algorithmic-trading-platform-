@@ -182,6 +182,15 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-174 | 2026-12-27 | T063 | Level 2 also cancels orders that make a position smaller, if all of them together could go past zero. | Only orders that surely protect may stay. |
 | D-175 | 2026-12-27 | T063 | If the market is closed, flatten waits until it opens, and tells the person if something is still open three minutes later. | Limit orders cannot be filled while it is closed. |
 | D-176 | 2026-12-27 | T063 | Limit of the program: if the broker cannot be reached while an emergency order is still working there, and a person sells the same thing by hand, both can be filled. The runbook says to cancel the open orders first. | A drill found it. Software without a connection cannot see it. |
+| D-177 | 2026-12-27 | T064 | Alpaca is used with plain web requests and `websockets`, not with `alpaca-py`. Only the address `https://paper-api.alpaca.markets` is accepted; every other address, also the live one, is refused when the adapter is made. | Numbers stay exact, and there is one place that decides where an order can go. |
+| D-178 | 2026-12-27 | T064 | Trades are read only from Alpaca's list of activities, also when a message says that something was traded. | The message and the list may name the same trade differently. One source means that no trade is counted twice. |
+| D-179 | 2026-12-27 | T064 | Fees are 0 in the Alpaca paper account. | Alpaca says that paper accounts do not simulate fees. Real results would be lower. Backtests keep our own cost model. |
+| D-180 | 2026-12-27 | T064 | If Alpaca refuses an order, we first ask whether it already has our ID. Only then the order counts as refused. | A second try with the same ID must never look like a new refusal, and never makes a second order. |
+| D-181 | 2026-12-27 | T064 | An order at Alpaca is not changed. It is cancelled, and a new one is sent. | Alpaca makes a new order with another ID for each change, which could be lost. |
+| D-182 | 2026-12-27 | T064 | Alpaca gets at most 90 requests a minute from each of our programs, and prices at most 100 (my choice). | Alpaca allows 200 a minute for each account, and the trader and the watchdog share them. |
+| D-183 | 2026-12-27 | T064 | Live prices use the free plan by default: shares from one exchange (IEX), and option prices that Alpaca changed ("indicative"). Only option contracts of the usual form (100 shares) up to 100 days and 30% from the share price are used (my choice). | It costs nothing and is good enough for paper. It is not good enough to judge a strategy with small margins. |
+| D-184 | 2026-12-27 | T064 | Options that were assigned or exercised are noticed only as a difference in the comparison with the broker. New entries stop then, and a person must look. | Alpaca sends no message about them, and shows them in paper accounts only on the next day. |
+| D-185 | 2026-12-27 | T064 | If two processes handle the same order, the slower one changes nothing any more once the order was sent. | A full test run showed that it stopped with an error. No second order was sent. |
 
 ## Library licences
 
@@ -236,3 +245,6 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-019 | UNVERIFIED: the days in a year for Interactive Brokers' margin interest (360 used), and the value on which it counts the fee for borrowed shares (market value used). | T065 |
 | U-020 | UNVERIFIED: commissions and audit trail (CAT) rates before 2026-12-26, SEC rates before 2025-04-24 and TAF rates before 2025. | T070 |
 | U-021 | UNVERIFIED: how Interactive Brokers rounds small fees. The total is rounded to the nearest cent. | T065 |
+| U-022 | UNVERIFIED: how Alpaca answers for an order ID it does not know (404 assumed) and for an ID that is used twice (any refusal, then we ask for the order). Its pages do not say. The optional test with your paper account checks both. | T064, first paper orders |
+| U-023 | UNVERIFIED: the price step of each option contract. 0.05 dollars is used for all. | first paper orders |
+| U-024 | UNVERIFIED: whether Alpaca's share sizes in live quotes are shares or lots of 100. They are read as shares, which is the careful way. | first paper orders |

@@ -51,5 +51,11 @@ directory = "data/history"    # originals and checked bars; every file is protec
 [brokers]
 directory = "data/brokers"    # the books of the simulated broker, apart from the database
 
+alpaca = "https://paper-api.alpaca.markets"   # every other address is refused
+
+[live_prices]                 # what your Alpaca data plan includes
+stock_feed = "iex"            # free: one exchange. "sip" is the whole market and costs money
+option_feed = "indicative"    # free: changed prices, good only for paper. "opra" costs money
+
 [emergency]
 directory = "data/emergency"  # what the watchdog remembers without the database; logins in it are encrypted
