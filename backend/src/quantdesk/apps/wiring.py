@@ -4,6 +4,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -59,6 +60,12 @@ from quantdesk.slippage.errors import IlliquidError
 from quantdesk.slippage.liquidity import Limits, check_liquidity
 from quantdesk.slippage.models import Market
 from quantdesk.slippage.service import SlippageService
+from quantdesk.strategies.compiler import Compiler
+from quantdesk.strategies.evaluator import Evaluator
+from quantdesk.strategies.lifecycle import State
+from quantdesk.strategies.models import OptionQuote
+from quantdesk.strategies.repository import SavedActions
+from quantdesk.strategies.service import StrategyRunner, StrategyService
 from quantdesk.users.service import UserService
 from quantdesk.volatility.models import Measure
 from quantdesk.volatility.service import VolatilityService
@@ -102,6 +109,7 @@ class Container:
     features: FeatureService
     options_analytics: OptionsAnalyticsService
     scanner: ScannerService
+    strategies: StrategyService
     notifications: NotificationService
     operations: OperationsService
 
@@ -348,6 +356,45 @@ class KnownMeasures:
         return result
 
 
+class StrategyEvents:
+    """Lets a strategy see the next event of a kind."""
+
+    _FIXED_DATES = frozenset({EventKind.CENTRAL_BANK, EventKind.INFLATION, EventKind.JOBS})
+    """These are published long before. If none is known, the calendar was not filled in."""
+
+    def __init__(self, events: MarketEventService) -> None:
+        self._events = events
+
+    async def next(
+        self, instrument_id: UUID, kind: str, as_of: datetime
+    ) -> datetime | Literal["none", "unknown"]:
+        wanted = EventKind(kind)
+        if wanted is EventKind.EARNINGS:
+            earnings = await self._events.next_earnings(instrument_id, as_of=as_of)
+            if earnings.at is not None:
+                return earnings.at
+            return "none" if earnings.status == "none" else "unknown"
+        found = await self._events.between(instrument_id, as_of, as_of + _QUARTER, as_of=as_of)
+        dates = [event.starts_at for event in found if event.kind is wanted and event.starts_at >= as_of]
+        if dates:
+            return min(dates)
+        return "unknown" if wanted in self._FIXED_DATES else "none"
+
+
+class NoOptionQuotes:
+    """Until a broker is connected (T064, T065) there are no live option prices, so no contract is chosen."""
+
+    async def quotes(self, underlying_id: UUID, as_of: datetime) -> Sequence[OptionQuote]:
+        return ()
+
+
+class NoEvidence:
+    """Until backtests and validation exist (T070, T071) nothing can show that a strategy was tested."""
+
+    async def shows(self, version_id: UUID, state: State, evidence_id: UUID) -> bool:
+        return False
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -378,6 +425,10 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         market_events,
         EntrySize(settings.order_limits),
     )
+    bars = StoredBars(history, instruments, calendar, market_events)
+    measures = KnownMeasures(volatility, options_analytics)
+    evaluator = Evaluator(indicators, measures, StrategyEvents(market_events))
+    runner = StrategyRunner(evaluator, bars, NoOptionQuotes(), SavedActions(database))
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
     alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
@@ -416,12 +467,14 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         volatility=volatility,
         indicators=indicators,
         options_analytics=options_analytics,
-        scanner=ScannerService(
+        scanner=ScannerService(database, clock, bars, indicators, measures),
+        strategies=StrategyService(
             database,
             clock,
-            StoredBars(history, instruments, calendar, market_events),
+            Compiler(indicators, measures, instruments),
+            runner,
             indicators,
-            KnownMeasures(volatility, options_analytics),
+            NoEvidence(),
         ),
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,

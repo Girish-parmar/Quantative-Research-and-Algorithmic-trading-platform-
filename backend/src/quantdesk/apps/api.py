@@ -36,6 +36,7 @@ from quantdesk.parameters.api import parameters_router
 from quantdesk.risk.api import risk_router
 from quantdesk.scanner.api import scanner_router
 from quantdesk.settings.api import settings_router
+from quantdesk.strategies.api import strategies_router
 from quantdesk.users.api import users_router
 from quantdesk.volatility.api import volatility_router
 
@@ -87,6 +88,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(volatility_router(container.volatility, container.clock))
     app.include_router(options_router(container.options_analytics, container.clock))
     app.include_router(scanner_router(container.scanner))
+    app.include_router(strategies_router(container.strategies))
     settings = container.settings
     app.include_router(risk_router(container.risk, settings.order_limits, settings.risk_limits))
     app.include_router(notifications_router(container.notifications))
