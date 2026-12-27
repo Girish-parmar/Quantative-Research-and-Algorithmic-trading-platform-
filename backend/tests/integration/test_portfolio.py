@@ -1,6 +1,7 @@
 """The ledger in the real database: every change once, always balanced, never edited."""
 
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -49,6 +50,13 @@ def details(reference: str = "", strategy: UUID | None = None, **changes: Any) -
     return Details(changes.pop("at", NOW), reference, "trace", strategy, **changes)
 
 
+async def change_as_owner(settings: Settings, change: str) -> None:
+    owner = create_async_engine(database_url(settings.database, admin=True))
+    async with owner.begin() as connection:
+        await connection.execute(text(change))
+    await owner.dispose()
+
+
 def fill(item: UUID, quantity: int, price: str, number: str, fees: str | None = "0") -> Fill:
     side = Side.BUY if quantity > 0 else Side.SELL
     known = None if fees is None else D(fees)
@@ -65,6 +73,30 @@ async def test_the_same_fill_is_counted_once(container: Container, account: UUID
     with pytest.raises(LedgerMismatchError, match="came again with other numbers"):
         await book.record_fill(account, replace(one, price=D(21)), details())
     assert len(await book.history(account)) == 2
+
+
+async def test_a_ledger_that_does_not_agree_gives_a_critical_alert(
+    container: Container, account: UUID, settings: Settings
+) -> None:
+    share, book = await add_share(container), container.portfolio
+    owner = (await container.access.invite("Olive", Role.OWNER)).user_id
+    await sign_in(container, owner)
+    collector = container.operations.collector
+    logging.getLogger().addHandler(collector)
+    try:
+        one = fill(share, 100, "20", "f1")
+        await book.record_fill(account, one, details())
+        with pytest.raises(LedgerMismatchError):
+            await book.record_fill(account, replace(one, quantity=D(101)), details())
+        await container.operations.save_errors()
+        (alert,) = await container.notifications.inbox(owner)
+        assert (alert.severity, alert.code) == ("critical", "LEDGER_MISMATCH")
+        await change_as_owner(settings, "UPDATE positions SET quantity = 11")
+        assert len(await book.check(account)) == 1
+        await container.operations.save_errors()
+        assert len(await container.notifications.inbox(owner)) == 2
+    finally:
+        logging.getLogger().removeHandler(collector)
 
 
 async def test_many_fills_at_once_lose_nothing(container: Container, account: UUID) -> None:
@@ -176,10 +208,7 @@ async def test_a_wrong_copy_of_the_positions_is_found_and_repaired(
 ) -> None:
     share, book = await add_share(container), container.portfolio
     await book.record_fill(account, fill(share, 10, "10", "a"), details())
-    owner = create_async_engine(database_url(settings.database, admin=True))
-    async with owner.begin() as connection:
-        await connection.execute(text("UPDATE positions SET quantity = 11"))
-    await owner.dispose()
+    await change_as_owner(settings, "UPDATE positions SET quantity = 11")
     (wrong,) = await book.check(account)
     assert (wrong.saved.quantity, wrong.ledger.quantity) == (D(11), D(10))
     assert len(await book.check(account, repair=True)) == 1
@@ -260,7 +289,7 @@ async def test_the_routes(container: Container) -> None:
         for _ in range(2):
             assert (await client.post(f"{url}/deposits", json=money)).status_code == 200
         conflict = await client.post(f"{url}/deposits", json={**money, "amount": "1"})
-        assert conflict.json()["code"] == "LEDGER_MISMATCH"
+        assert (conflict.status_code, conflict.json()["code"]) == (422, "INPUT_INVALID")
         fix = {"reference": "1", "reason": "seen at the broker", "instrument_id": str(share), "quantity": "2"}
         assert (await client.post(f"{url}/corrections", json=fix)).status_code == 200
         assert (await client.post(f"{url}/corrections", json={**fix, "reason": " "})).status_code == 422

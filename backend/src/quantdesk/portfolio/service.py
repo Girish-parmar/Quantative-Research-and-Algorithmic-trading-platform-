@@ -1,6 +1,7 @@
 """Records every change of an account exactly once, and values what is held."""
 
 import asyncio
+import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
@@ -41,6 +42,7 @@ from quantdesk.portfolio.models import (
 from quantdesk.portfolio.ports import MarkSource
 from quantdesk.portfolio.repository import PortfolioRepository
 
+_LOGGER = logging.getLogger(__name__)
 _CURRENCY = "USD"
 
 
@@ -79,6 +81,15 @@ class PortfolioService:
     async def _record(
         self, account_id: UUID, details: Details, same: Iterable[object], build: Callable[[Lots], Transaction]
     ) -> Saved:
+        try:
+            return await self._save(account_id, details, same, build)
+        except LedgerMismatchError:
+            _LOGGER.exception("ledger.mismatch")  # the error log makes a critical alert of it
+            raise
+
+    async def _save(
+        self, account_id: UUID, details: Details, same: Iterable[object], build: Callable[[Lots], Transaction]
+    ) -> Saved:
         now = self._clock.now()
         if details.at.utcoffset() is None or details.at > now:
             raise PortfolioError("A change needs a time with a time zone, and it cannot be in the future.")
@@ -89,6 +100,8 @@ class PortfolioService:
             await repository.lock(account_id)
             found = await repository.find(account_id, details.reference)
             if found is not None:
+                if found[1] != asked and details.recorded_by is not None:
+                    raise PortfolioError("This reference was already used with other numbers.")
                 if found[1] != asked:
                     raise LedgerMismatchError(
                         f"{details.reference} came again with other numbers. Nothing was saved."
@@ -223,11 +236,15 @@ class PortfolioService:
             right = ledger.after({}, (item.change for item in await repository.history(account_id)))
             if repair:
                 await repository.replace_lots(account_id, saved, right)
-        return [
+        found = [
             Difference(holder, saved.get(holder, Lot()), right.get(holder, Lot()))
             for holder in sorted(saved.keys() | right.keys(), key=str)
             if saved.get(holder) != right.get(holder)
         ]
+        if found:
+            problem = LedgerMismatchError(f"{len(found)} saved positions do not agree with the ledger.")
+            _LOGGER.error("ledger.positions_differ", exc_info=problem)
+        return found
 
     async def value(self, account_id: UUID) -> AccountValue:
         now = self._clock.now()

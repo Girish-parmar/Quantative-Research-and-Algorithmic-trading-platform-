@@ -142,6 +142,8 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-134 | 2026-12-27 | T055 | The account is valued once for each trading day, from 15 minutes after the close until the next open. A missed day is not filled in later. | A value that was not seen is not invented. |
 | D-135 | 2026-12-27 | T055 | The best and worst moment come from saved minute bars. With several legs only closing prices are used. | The highs of two legs were not at the same moment. |
 | D-136 | 2026-12-27 | T055 | The split by Greek is ready as a calculation, but the screens cannot show it until a broker gives option prices (T064). | Without Greeks of real positions there is nothing to split. |
+| D-137 | 2026-12-27 | T053, T056 | A broker message that does not fit the ledger, and positions that differ from the ledger, give a critical alert. If a person repeats a reference with other numbers it is an ordinary input error. | The error guide asks for a critical alert on `LEDGER_MISMATCH`. |
+| D-138 | 2026-12-27 | T056 | T056 was built in Phase 2, because T025 needed it. In Phase 5 it was checked again, and a test was added for a channel that fails in an unexpected way. | Nothing had to be built twice. |
 
 ## Library licences
 
