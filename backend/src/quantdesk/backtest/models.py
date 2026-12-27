@@ -243,9 +243,11 @@ class Result:
 
 
 @dataclass(frozen=True, slots=True)
-class Backtest:
+class Asked[W, R]:
+    """A wish that the research process fulfils later: a backtest, a check or a search."""
+
     id: UUID
-    setup: Setup
+    setup: W
     state: State
     progress: float
     """From 0 to 1."""
@@ -256,4 +258,7 @@ class Backtest:
     asked_by: UUID
     asked_at: datetime
     finished_at: datetime | None
-    result: Result | None
+    result: R | None
+
+
+Backtest = Asked[Setup, Result]

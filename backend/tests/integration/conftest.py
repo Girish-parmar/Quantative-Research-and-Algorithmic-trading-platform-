@@ -131,7 +131,8 @@ def clock() -> SimulatedClock:
 def load_limits() -> dict[str, object]:
     """The owner's real limits."""
     limits = tomllib.loads((BACKEND.parent / "config/risk_limits.toml").read_text(), parse_float=Decimal)
-    return {"order_limits": limits.pop("order"), "risk_limits": limits}
+    gates = tomllib.loads((BACKEND.parent / "config/gates.toml").read_text(), parse_float=Decimal)
+    return {"order_limits": limits.pop("order"), "risk_limits": limits, "gates": gates}
 
 
 @pytest.fixture

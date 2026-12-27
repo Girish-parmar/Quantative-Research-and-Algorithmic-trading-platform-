@@ -1,6 +1,6 @@
 """What strategies need from others, and what other modules may use."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
@@ -23,6 +23,8 @@ class Evidence(Protocol):
     """Backtests and validation answer here (T070, T071)."""
 
     async def shows(self, version_id: UUID, state: State, evidence_id: UUID) -> bool: ...
+    async def covers(self, version_id: UUID, values: Mapping[str, object]) -> bool:
+        """Whether these values passed the final test, and not only others."""
 
 
 class ActionLog(Protocol):

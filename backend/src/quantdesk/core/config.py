@@ -6,7 +6,7 @@ import tomllib
 from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
@@ -19,7 +19,8 @@ DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
 
 
 _LIMITS_FILE = "risk_limits.toml"
-_LIMITS = {"order_limits", "risk_limits"}
+_GATES_FILE = "gates.toml"
+_LIMITS = {"order_limits", "risk_limits", "gates"}
 _SECRETS = {"password", "admin_password", "master_key", "email_password", "telegram_token"}
 
 
@@ -182,6 +183,39 @@ class LoggingSettings(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
+_Part = Annotated[Decimal, Field(ge=0, le=1)]
+
+
+class ValidationMarks(_Section):
+    min_closed_trades: int = Field(ge=1)
+    min_t_statistic: Decimal = Field(ge=0)
+    min_deflated_sharpe_probability: _Part
+    max_overfitting_probability: _Part
+    profitable_at_cost_multiple: Decimal = Field(ge=1, le=10)
+    min_profitable_neighbours: _Part
+    max_drawdown: _Part
+    must_beat_benchmark_sharpe: bool
+
+
+class RandomDataMarks(_Section):
+    runs: int = Field(ge=1)
+    max_false_pass_rate: _Part
+
+
+class PaperMarks(_Section):
+    min_trading_days: int = Field(ge=1)
+    max_slippage_multiple: Decimal = Field(gt=0)
+    max_unexplained_differences: int = Field(ge=0)
+
+
+class Gates(_Section):
+    """What a strategy has to show. Only the owner changes these."""
+
+    validation: ValidationMarks
+    random_data_test: RandomDataMarks
+    paper: PaperMarks
+
+
 class Settings(_Section):
     trading: TradingSettings
     database: DatabaseSettings
@@ -197,6 +231,7 @@ class Settings(_Section):
     live_prices: LivePriceSettings
     order_limits: OrderLimits
     risk_limits: RiskLimits
+    gates: Gates
 
 
 def _read_file(path: Path) -> dict[str, Any]:
@@ -226,10 +261,11 @@ def load_settings(path: Path, environment: Mapping[str, str]) -> Settings:
     values = _read_file(path)
     _apply_environment(values, environment)
     if _LIMITS & set(values):
-        raise ConfigError(f"limits can only be set in {_LIMITS_FILE}")
+        raise ConfigError(f"limits can only be set in {_LIMITS_FILE} and {_GATES_FILE}")
     limits = _read_file(path.with_name(_LIMITS_FILE))
     values["order_limits"] = limits.pop("order", {})
     values["risk_limits"] = limits
+    values["gates"] = _read_file(path.with_name(_GATES_FILE))
     try:
         return Settings.model_validate(values)
     except ValidationError as error:

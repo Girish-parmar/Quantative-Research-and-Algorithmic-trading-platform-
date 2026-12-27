@@ -1,6 +1,6 @@
 """What a backtest needs from others. The research process joins it to risk, sizing and indicators."""
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -9,7 +9,7 @@ from uuid import UUID
 
 import numpy as np
 
-from quantdesk.backtest.models import Backtest, Past, Result, Setup
+from quantdesk.backtest.models import Asked, Past, Result, Setup
 from quantdesk.brokers.ports import Brokers
 from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.domain import Quote
@@ -22,6 +22,7 @@ from quantdesk.strategies.models import Action, Deployment, Ready
 
 type Tell = Callable[[float], Awaitable[None]]
 """Hears how far a test is. An error that it raises stops the test."""
+type Take = Callable[[], Awaitable[None]]
 type Line = np.ndarray[tuple[int], np.dtype[np.float64]]
 
 
@@ -78,7 +79,7 @@ class Versions(Protocol):
 class Guard(Protocol):
     """May refuse a test, for example because it would look at prices that are kept for the final one."""
 
-    async def check(self, setup: Setup, instrument_ids: Sequence[UUID]) -> None: ...
+    async def check(self, setup: Setup) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,19 +97,30 @@ class Library(Protocol):
     async def load(self, ready: Ready, start: date, end: date, bars_before: int) -> Material: ...
 
 
-class Store(Protocol):
-    async def add(self, item: Backtest, key: str) -> Backtest:
-        """The same key of the same person gives the test that is already there."""
+class Trials(Protocol):
+    """Counts every attempt. Many attempts make a lucky one likely, so the count belongs to each result."""
 
-    async def get(self, backtest_id: UUID) -> Backtest | None: ...
-    async def newest(self, version_id: UUID | None, limit: int) -> list[Backtest]:
+    async def begin(self, setup: Setup, source_id: UUID) -> UUID:
+        """Before the test, so that a test that never ends counts too."""
+
+    async def end(self, trial_id: UUID, result: Result | None, problem: str) -> None: ...
+    async def count(self, version_id: UUID) -> int:
+        """Of its whole strategy, in all versions."""
+
+
+class Store[W, R](Protocol):
+    async def add(self, item: Asked[W, R], key: str) -> Asked[W, R]:
+        """The same key of the same person gives the wish that is already there."""
+
+    async def get(self, item_id: UUID) -> Asked[W, R] | None: ...
+    async def newest(self, version_id: UUID | None, limit: int) -> list[Asked[W, R]]:
         """Without their results."""
 
-    async def claim(self, now: datetime, code_version: str) -> Backtest | None:
+    async def claim(self, now: datetime, code_version: str) -> Asked[W, R] | None:
         """The oldest one that waits, or one whose worker is gone. Nobody else gets it."""
 
-    async def tell(self, backtest_id: UUID, progress: float, now: datetime) -> bool:
+    async def tell(self, item_id: UUID, progress: float, now: datetime) -> bool:
         """False if somebody stopped it."""
 
-    async def finish(self, backtest_id: UUID, now: datetime, result: Result | None, problem: str) -> None: ...
-    async def stop(self, backtest_id: UUID, now: datetime) -> bool: ...
+    async def finish(self, item_id: UUID, now: datetime, result: R | None, problem: str) -> None: ...
+    async def stop(self, item_id: UUID, now: datetime) -> bool: ...

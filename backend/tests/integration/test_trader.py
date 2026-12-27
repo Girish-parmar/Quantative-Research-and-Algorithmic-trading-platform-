@@ -19,12 +19,12 @@ from order_samples import ACCOUNT, ACME, NOW
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from test_orders import OWNER, Trading, month_of_days
-from test_strategies import approving
+from test_strategies import AnyEvidence, approving
 
 from quantdesk.access.models import Role
 from quantdesk.apps.api import create_app
 from quantdesk.apps.trader import Supervisor, Trader, name_of, trade
-from quantdesk.apps.wiring import Container, build_container
+from quantdesk.apps.wiring import Container, Evidence, build_container
 from quantdesk.brokers.adapters.simulated import SimulatedBroker
 from quantdesk.brokers.models import BrokerName
 from quantdesk.core.clock import SimulatedClock
@@ -123,7 +123,7 @@ class Desk(Trading):
         version = (await service.save(document, by=OWNER)).version
         for state in (State.TESTED, State.VALIDATED, State.PAPER):
             await service.move(version.id, state, by=OWNER, reason="test", evidence_id=uuid4())
-        self.deployment = await self.container.strategies.deploy(
+        self.deployment = await service.deploy(
             version.id, self.account, D(100_000), {}, by=OWNER, key=str(uuid4())
         )
         return self.deployment
@@ -364,7 +364,8 @@ async def test_the_supervisor_starts_restarts_and_stops(
 # ---- deployments ----
 
 
-async def test_deployments_through_the_api(desk: Desk) -> None:
+async def test_deployments_through_the_api(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Evidence, "covers", AnyEvidence.covers)
     trader = (await desk.container.access.invite("Tess", Role.TRADER)).user_id
     first = await desk.put(rules())
     async with browser(create_app(desk.container)) as client:

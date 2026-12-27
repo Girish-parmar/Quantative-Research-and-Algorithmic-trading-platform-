@@ -1,7 +1,7 @@
 """Strategies in the real database: versions, restarts, loops, Python code and the web routes."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -45,6 +45,9 @@ def clock() -> SimulatedClock:
 
 class AnyEvidence:
     async def shows(self, version_id: UUID, state: State, evidence_id: UUID) -> bool:
+        return True
+
+    async def covers(self, version_id: UUID, values: Mapping[str, object]) -> bool:
         return True
 
 

@@ -205,6 +205,11 @@ class StrategyService:
                 f"A version that is '{version.state}' cannot trade.", code=ErrorCode.INPUT_WRONG_STATE
             )
         await self.compiler.compile(version.document, version.instrument_ids, values)
+        if not await self._evidence.covers(version_id, values):
+            raise StrategyError(
+                "These values did not pass the final test. Use the ones that did.",
+                code=ErrorCode.INPUT_WRONG_STATE,
+            )
         now = self._clock.now()
         new = Deployment(
             new_id(),

@@ -55,6 +55,8 @@ class BacktestView(BaseModel):
     asked_by: UUID
     asked_at: datetime
     finished_at: datetime | None
+    trials: int
+    """All attempts with this strategy until now. A good result among many can be luck."""
 
 
 class MetricsView(BaseModel):
@@ -126,7 +128,7 @@ class ReportView(BaseModel):
     result: ResultView | None
 
 
-def _view(item: Backtest) -> BacktestView:
+def _view(item: Backtest, trials: int) -> BacktestView:
     setup = item.setup
     return BacktestView(
         id=item.id,
@@ -150,10 +152,11 @@ def _view(item: Backtest) -> BacktestView:
         asked_by=item.asked_by,
         asked_at=item.asked_at,
         finished_at=item.finished_at,
+        trials=trials,
     )
 
 
-def _metrics(found: Metrics) -> MetricsView:
+def metrics_view(found: Metrics) -> MetricsView:
     return MetricsView(
         days=found.days,
         total_return=found.total_return,
@@ -167,7 +170,7 @@ def _metrics(found: Metrics) -> MetricsView:
     )
 
 
-def _trades(found: TradeStats) -> TradesView:
+def trades_view(found: TradeStats) -> TradesView:
     return TradesView(
         trades=found.trades,
         open_trades=found.open_trades,
@@ -185,9 +188,9 @@ def _trades(found: TradeStats) -> TradesView:
 
 def _result(found: Result) -> ResultView:
     return ResultView(
-        metrics=_metrics(found.metrics),
-        benchmark=_metrics(found.benchmark),
-        trades=_trades(found.trades),
+        metrics=metrics_view(found.metrics),
+        benchmark=metrics_view(found.benchmark),
+        trades=trades_view(found.trades),
         costs=CostsView(fees=found.fees, slippage=found.slippage, borrowing=found.borrowing),
         orders=found.orders,
         refused=dict(found.refused),
@@ -215,6 +218,9 @@ def _result(found: Result) -> ResultView:
 def backtests_router(service: BacktestService) -> APIRouter:
     router = APIRouter(prefix="/api/v1/backtests", tags=["backtests"])
 
+    async def view(item: Backtest) -> BacktestView:
+        return _view(item, await service.attempts(item.setup.version_id))
+
     @router.post("", status_code=202)
     @requires(Permission.RESEARCH)
     async def ask(
@@ -224,24 +230,28 @@ def backtests_router(service: BacktestService) -> APIRouter:
     ) -> BacktestView:
         """Costs of 0, 1, 2 or 3 times the usual ones show how much the result depends on them."""
         person = cast(Principal, request.state.principal).user_id
-        return _view(await service.ask(Setup(**body.model_dump()), by=person, key=key))
+        return await view(await service.ask(Setup(**body.model_dump()), by=person, key=key))
 
     @router.get("")
     @requires(Permission.VIEW)
     async def newest(
         version_id: UUID | None = None, limit: Annotated[int, Query(ge=1, le=200)] = 50
     ) -> list[BacktestView]:
-        return [_view(item) for item in await service.newest(version_id, limit)]
+        found = await service.newest(version_id, limit)
+        counts = {key: await service.attempts(key) for key in {item.setup.version_id for item in found}}
+        return [_view(item, counts[item.setup.version_id]) for item in found]
 
     @router.get("/{backtest_id}")
     @requires(Permission.VIEW)
     async def report(backtest_id: UUID) -> ReportView:
         item = await service.get(backtest_id)
-        return ReportView(backtest=_view(item), result=None if item.result is None else _result(item.result))
+        return ReportView(
+            backtest=await view(item), result=None if item.result is None else _result(item.result)
+        )
 
     @router.post("/{backtest_id}/stop")
     @requires(Permission.RESEARCH)
     async def stop(backtest_id: UUID) -> BacktestView:
-        return _view(await service.stop(backtest_id))
+        return await view(await service.stop(backtest_id))
 
     return router

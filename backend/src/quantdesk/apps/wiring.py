@@ -4,7 +4,8 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -12,7 +13,7 @@ from enum import StrEnum
 from functools import partial
 from itertools import cycle
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -27,7 +28,6 @@ from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
-from quantdesk.backtest.models import Setup
 from quantdesk.backtest.repository import SavedBacktests
 from quantdesk.backtest.service import BacktestParts, BacktestService, is_real_test
 from quantdesk.brokers.adapters.alpaca import AlpacaBroker, read_keys
@@ -92,6 +92,8 @@ from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.orders.repository import SavedOrders
 from quantdesk.orders.service import OrderParts, OrderService
+from quantdesk.parameters.errors import ParameterError
+from quantdesk.parameters.models import ParameterType, ParameterValue, Space
 from quantdesk.parameters.service import ParameterService
 from quantdesk.performance.models import Trade
 from quantdesk.performance.service import PerformanceService
@@ -115,8 +117,14 @@ from quantdesk.strategies.evaluator import Evaluator
 from quantdesk.strategies.lifecycle import State
 from quantdesk.strategies.models import Emergency, OptionQuote, Run
 from quantdesk.strategies.repository import SavedActions
+from quantdesk.strategies.schema import Document
 from quantdesk.strategies.service import StrategyRunner, StrategyService
 from quantdesk.users.service import UserService
+from quantdesk.validation.holdout import FinalTests
+from quantdesk.validation.models import Subject
+from quantdesk.validation.repository import SavedFinals, SavedTrials, SavedValidations
+from quantdesk.validation.service import ValidationParts, ValidationService
+from quantdesk.validation.trials import TrialBook
 from quantdesk.volatility.models import Measure
 from quantdesk.volatility.service import VolatilityService
 
@@ -555,23 +563,67 @@ class MinutePrices:
 
 
 class Evidence:
-    """A strategy counts as tested after a whole backtest with costs. Nothing shows more yet (T071)."""
+    """A whole backtest with costs shows that a strategy was tested. A passed final test shows the rest."""
 
     def __init__(self, database: Database) -> None:
         self._backtests = SavedBacktests(database)
+        self.validations: ValidationService | None = None
+        """Set right after it is made, because it needs the strategies itself."""
 
     async def shows(self, version_id: UUID, state: State, evidence_id: UUID) -> bool:
-        if state is not State.TESTED:
-            return False
-        found = await self._backtests.get(evidence_id)
-        return found is not None and is_real_test(found, version_id)
+        if state is State.TESTED:
+            found = await self._backtests.get(evidence_id)
+            return found is not None and is_real_test(found, version_id)
+        if state is State.VALIDATED and self.validations is not None:
+            return await self.validations.shows(evidence_id, version_id)
+        return False
+
+    async def covers(self, version_id: UUID, values: Mapping[str, object]) -> bool:
+        return self.validations is not None and await self.validations.proven(version_id, values)
 
 
-class OpenPrices:
-    """No prices are kept for a final test yet (T071)."""
+class StrategySubjects:
+    """What a check has to know about a strategy."""
 
-    async def check(self, setup: Setup, instrument_ids: Sequence[UUID]) -> None:
-        return None
+    def __init__(self, strategies: StrategyService) -> None:
+        self._strategies = strategies
+
+    async def strategy_of(self, version_id: UUID) -> UUID:
+        return (await self._strategies.get(version_id)).strategy_id
+
+    async def written(self, version_id: UUID, values: Mapping[str, object]) -> str:
+        return (await self._strategies.get(version_id)).document.space.values_to_json(values)
+
+    async def about(self, version_id: UUID, values: Mapping[str, object]) -> Subject:
+        version = await self._strategies.get(version_id)
+        ready = await self._strategies.compiler.compile(version.document, version.instrument_ids, values)
+        space = version.document.space
+        return Subject(
+            version.strategy_id,
+            rules_hash(version.document),
+            version.instrument_ids,
+            space.values_to_json(ready.values),
+            tuple(_one_step_away(space, ready.values)),
+        )
+
+
+def rules_hash(document: Document) -> str:
+    """Without the name and the values that were chosen, so that a copy of a strategy is found."""
+    rules = json.loads(document.to_text())
+    del rules["name"]
+    for parameter in rules.get("parameters", {}).values():
+        del parameter["default"]
+    return hashlib.sha256(json.dumps(rules, sort_keys=True).encode()).hexdigest()
+
+
+def _one_step_away(space: Space, values: Mapping[str, ParameterValue]) -> Iterator[Mapping[str, object]]:
+    for item in space.definitions:
+        if item.type not in {ParameterType.INT, ParameterType.DECIMAL} or item.step is None:
+            continue
+        for step in (-item.step, item.step):
+            changed = {**values, item.name: cast(Decimal, values[item.name]) + step}
+            with suppress(ParameterError):  # it is outside the range
+                yield space.check(changed)
 
 
 def limits_hash(settings: Settings) -> str:
@@ -967,6 +1019,7 @@ class Container:
     strategy_events: StrategyEvents
     strategies: StrategyService
     backtests: BacktestService
+    validations: ValidationService
     portfolio: PortfolioService
     performance: PerformanceService
     daily: DailyFacts
@@ -1041,8 +1094,25 @@ def build_container(
     strategy_events = StrategyEvents(market_events)
     evaluator = Evaluator(indicators, measures, strategy_events)
     runner = StrategyRunner(evaluator, bars, options, SavedActions(database))
+    evidence, version = Evidence(database), code_version()
     strategies = StrategyService(
-        database, clock, Compiler(indicators, measures, instruments), runner, indicators, Evidence(database)
+        database, clock, Compiler(indicators, measures, instruments), runner, indicators, evidence
+    )
+    subjects, limits = StrategySubjects(strategies), limits_hash(settings)
+    finals = FinalTests(SavedFinals(database), subjects, clock)
+    trials = TrialBook(SavedTrials(database), subjects, clock, version)
+    validations = evidence.validations = ValidationService(
+        ValidationParts(
+            SavedValidations(database),
+            trials,
+            finals,
+            finals,
+            subjects,
+            clock,
+            settings.gates.validation,
+            version,
+            limits,
+        )
     )
     portfolio = PortfolioService(database, clock, instruments, LiveMarks(livedata))
     costs, daily = CostService.load(), DailyFacts(bars, history)
@@ -1104,7 +1174,6 @@ def build_container(
             slippage,
         )
     )
-    version = code_version()
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -1153,10 +1222,9 @@ def build_container(
         strategy_events=strategy_events,
         strategies=strategies,
         backtests=BacktestService(
-            BacktestParts(
-                SavedBacktests(database), strategies, OpenPrices(), clock, version, limits_hash(settings)
-            )
+            BacktestParts(SavedBacktests(database), strategies, finals, trials, clock, version, limits)
         ),
+        validations=validations,
         portfolio=portfolio,
         performance=PerformanceService(
             database, clock, calendar, portfolio, instruments, MinutePrices(livedata, clock)

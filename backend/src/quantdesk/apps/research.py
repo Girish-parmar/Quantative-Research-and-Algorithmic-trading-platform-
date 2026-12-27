@@ -44,6 +44,7 @@ from quantdesk.strategies.models import Action, Deployment, Emergency, Moment, O
 from quantdesk.strategies.ports import EventDates
 from quantdesk.strategies.repository import ActionsInMemory
 from quantdesk.strategies.service import StrategyRunner
+from quantdesk.validation.service import ValidationWorker
 from quantdesk.volatility.models import Measure
 
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -388,8 +389,13 @@ def backtest_worker(container: Container) -> BacktestWorker:
 
 
 def research_jobs(container: Container) -> list[Job]:
-    worker = backtest_worker(container)
-    return [*common_jobs(container, "research"), Job("backtests", _SECOND, worker.run_next, limit=None)]
+    tester = backtest_worker(container)
+    checks = ValidationWorker(container.validations, tester)
+    return [
+        *common_jobs(container, "research"),
+        Job("backtests", _SECOND, tester.run_next, limit=None),
+        Job("validations", _SECOND, checks.run_next, limit=None),
+    ]
 
 
 if __name__ == "__main__":

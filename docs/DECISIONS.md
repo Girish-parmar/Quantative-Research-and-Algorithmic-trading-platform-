@@ -217,6 +217,16 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-209 | 2026-12-27 | T070 | An error in the trading loop ends a backtest. In the trader the loop goes on with the next strategy. | A test that hides an error gives a wrong result. |
 | D-210 | 2026-12-27 | T070 | "Tested" needs a finished backtest of the same version by the event version, with at least the usual costs and one closed trade. The fast version is never evidence. | The fast version leaves out stops, orders, costs and limits. |
 | D-211 | 2026-12-27 | T070 | Progress is saved about every second and read by asking again. A worker that says nothing for 10 minutes is replaced, at most 3 times (my choice). | There is no WebSocket yet. It comes with the screens. |
+| D-212 | 2026-12-27 | T071 | The last 365 days before the first test with a strategy are kept for its final test (my choice). The first wish fixes the days, for all versions. No backtest, check or search may end inside or after them. | A period that moves with every wish would let research see it later. |
+| D-213 | 2026-12-27 | T071 | The final test is used up at the moment when its prices are loaded and before the first is used, also if the computer fails then. The app can add this line in the database, but not change or delete it. A strategy with the same rules under another name gets no second one. | "Run the final test once." |
+| D-214 | 2026-12-27 | T071 | A copy with slightly changed rules is not found by this lock. The result then says how many other strategies already used the same prices for a final test. | The app cannot know whether two ideas are the same. The owner has to judge this. |
+| D-215 | 2026-12-27 | T071 | Every different version, values, days and kind of test is one attempt, from its start, also if it fails, is stopped or is refused by the rules. Other costs or cash are no new attempt. The count is for the whole strategy. | "Count every trial, including failed ones." |
+| D-216 | 2026-12-27 | T071 | Overfitting counts a half only if the best setting was in the worse half afterwards and also earned nothing. The number of the paper (without the second part) is shown beside it. | Two equally good neighbours change places half of the time, so the number of the paper would refuse almost every steady edge. This is easier to pass than the paper, so the owner should confirm it. |
+| D-217 | 2026-12-27 | T071 | The deflated Sharpe ratio never takes the spread of the trials as smaller than chance alone makes it. | Trials that are alike would make their number look harmless. |
+| D-218 | 2026-12-27 | T071 | A number that nobody knows does not pass its mark. So a strategy without a number as parameter cannot be validated. | Nothing would show whether a small change ruins it. |
+| D-219 | 2026-12-27 | T071 | The final test has three marks: at least one closed trade, a return above zero after costs, and the owner's largest fall (my choice). | One year has too few trades for the other marks. It only confirms. |
+| D-220 | 2026-12-27 | T071 | "Validated" needs a passed final test with today's pass marks and limits. A version can only trade on paper with the values that passed. | Other values were never tested on fresh prices. |
+| D-221 | 2026-12-27 | T071 | The 200 random series are tested with the fast version. | It has no costs, so it passes at least as often as the real one. The real one would take many minutes. |
 
 ## Library licences
 
@@ -280,3 +290,4 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-028 | UNVERIFIED: how long an order ID may be (40 characters used), how many days the list of ended orders goes back, and whether sizes in live quotes are lots. | first paper orders with Interactive Brokers |
 | U-029 | Open: Interactive Brokers shows trades only since midnight. If the app is off for more than a day after a trade, that trade must be added by hand. The comparison shows the difference and blocks new entries. | T101 |
 | U-030 | Open: dividends are left out of backtests with raw or split-adjusted prices, because their amounts are not saved. Prices that are adjusted for everything contain them. | when dividend amounts are available |
+| U-031 | Open: comparing time, price and quantity of each trade between backtest and paper has no screen or report yet. | 60 days of paper trading (T104) |

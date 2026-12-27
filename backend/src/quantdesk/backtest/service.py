@@ -9,7 +9,7 @@ import asyncio
 import hashlib
 import logging
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -21,6 +21,7 @@ import numpy as np
 
 from quantdesk.backtest.errors import BacktestError
 from quantdesk.backtest.models import (
+    Asked,
     Backtest,
     FillLine,
     Kind,
@@ -31,7 +32,18 @@ from quantdesk.backtest.models import (
     TradeLine,
     in_new_york,
 )
-from quantdesk.backtest.ports import Guard, Library, Machine, Maker, Room, Store, Tell, Versions
+from quantdesk.backtest.ports import (
+    Guard,
+    Library,
+    Machine,
+    Maker,
+    Room,
+    Store,
+    Take,
+    Tell,
+    Trials,
+    Versions,
+)
 from quantdesk.backtest.vectorised import Prices, quick
 from quantdesk.brokers.adapters.simulated import InMemory, SimulatedBroker
 from quantdesk.brokers.ports import BrokerPort
@@ -587,9 +599,10 @@ class _StoppedError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class BacktestParts:
-    store: Store
+    store: Store[Setup, Result]
     versions: Versions
     guard: Guard
+    trials: Trials
     clock: Clock
     code_version: str
     limits_hash: str
@@ -622,10 +635,11 @@ class BacktestService:
         )
         return await parts.store.add(item, key)
 
-    async def ready(self, setup: Setup) -> Ready:
+    async def ready(self, setup: Setup, *, guarded: bool = True) -> Ready:
         """The guard is asked at the wish and again before the test, because a wish can wait long."""
         ready = await self.parts.versions.ready(setup.version_id, setup.values)
-        await self.parts.guard.check(setup, ready.instrument_ids)
+        if guarded:
+            await self.parts.guard.check(setup)
         return ready
 
     async def get(self, backtest_id: UUID) -> Backtest:
@@ -637,11 +651,41 @@ class BacktestService:
     async def newest(self, version_id: UUID | None = None, limit: int = 50) -> list[Backtest]:
         return await self.parts.store.newest(version_id, limit)
 
+    async def attempts(self, version_id: UUID) -> int:
+        """With this strategy, in all versions. A good result among many attempts can be luck."""
+        return await self.parts.trials.count(version_id)
+
     async def stop(self, backtest_id: UUID) -> Backtest:
         await self.get(backtest_id)
         if not await self.parts.store.stop(backtest_id, self.parts.clock.now()):
             raise BacktestError("This test has already ended.", code=ErrorCode.INPUT_WRONG_STATE)
         return await self.get(backtest_id)
+
+
+async def do_next[W, R](
+    store: Store[W, R], clock: Clock, code_version: str, do: Callable[[Asked[W, R], Tell], Awaitable[R]]
+) -> bool:
+    """Do the oldest wish that waits. False if there is none."""
+    item = await store.claim(clock.now(), code_version)
+    if item is None:
+        return False
+
+    async def tell(progress: float) -> None:
+        if not await store.tell(item.id, progress, clock.now()):
+            raise _StoppedError
+
+    result, problem = None, ""
+    try:
+        result = await do(item, tell)
+    except _StoppedError:
+        return True
+    except AppError as error:
+        problem = error.message
+    except Exception:
+        _LOGGER.exception("research.failed", extra={"fields": {"wish": str(item.id)}})
+        problem = "Something unexpected happened. The details are in the log."
+    await store.finish(item.id, clock.now(), result, problem)
+    return True
 
 
 class BacktestWorker:
@@ -654,35 +698,36 @@ class BacktestWorker:
         self._calendar = calendar
 
     async def run_next(self) -> bool:
-        """Do the oldest one that waits. False if there is none."""
         parts = self._service.parts
-        item = await parts.store.claim(parts.clock.now(), parts.code_version)
-        if item is None:
-            return False
+        return await do_next(parts.store, parts.clock, parts.code_version, self._do)
 
-        async def tell(progress: float) -> None:
-            if not await parts.store.tell(item.id, progress, parts.clock.now()):
-                raise _StoppedError
+    async def _do(self, item: Backtest, tell: Tell) -> Result:
+        return await self.trial(item.setup, item.id, tell)
 
-        result, problem = None, ""
+    async def trial(self, setup: Setup, source_id: UUID, tell: Tell) -> Result:
+        """One test that counts as an attempt, whether it ends well or not."""
+        trials = self._service.parts.trials
+        trial_id = await trials.begin(setup, source_id)
         try:
-            result = await self.test(item.setup, tell)
-        except _StoppedError:
-            return True
+            result = await self.test(setup, tell)
         except AppError as error:
-            problem = error.message
-        except Exception:
-            _LOGGER.exception("backtest.failed", extra={"fields": {"backtest": str(item.id)}})
-            problem = "Something unexpected happened. The details are in the log."
-        await parts.store.finish(item.id, parts.clock.now(), result, problem)
-        return True
+            await trials.end(trial_id, None, error.message)
+            raise
+        await trials.end(trial_id, result, "")
+        return result
 
-    async def test(self, setup: Setup, tell: Tell) -> Result:
-        """One test, now."""
-        ready = await self._service.ready(setup)
+    async def test(self, setup: Setup, tell: Tell, *, take: Take | None = None) -> Result:
+        """One test, now.
+
+        Only the final test has a `take`. It takes the place of the guard, and is called when all prices are
+        there and before the first of them is used.
+        """
+        ready = await self._service.ready(setup, guarded=take is None)
         needed = await self._maker.bars_needed(ready)
         found = await self._library.load(ready, setup.start, setup.end, needed)
         job = make_job(setup, ready, found.items, found.past, self._calendar, found.notes)
+        if take is not None:
+            await take()
         if setup.kind is Kind.FAST:
             return await quick_look(job, self._maker)
         return await Simulation(job, self._maker).run(tell)

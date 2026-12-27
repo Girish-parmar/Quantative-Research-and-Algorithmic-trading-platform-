@@ -45,6 +45,7 @@ from quantdesk.scanner.api import scanner_router
 from quantdesk.settings.api import settings_router
 from quantdesk.strategies.api import strategies_router
 from quantdesk.users.api import users_router
+from quantdesk.validation.api import validations_router
 from quantdesk.volatility.api import volatility_router
 
 _HEALTH_SECONDS = 2
@@ -104,6 +105,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(scanner_router(container.scanner))
     app.include_router(strategies_router(container.strategies))
     app.include_router(backtests_router(container.backtests))
+    app.include_router(validations_router(container.validations))
     app.include_router(brokers_router(container.brokers))
     app.include_router(orders_router(container.orders))
     app.include_router(emergency_router(container.emergency, _connected(container)))

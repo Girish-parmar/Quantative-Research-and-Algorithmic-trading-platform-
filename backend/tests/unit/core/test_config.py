@@ -9,6 +9,7 @@ from quantdesk.core.domain import Mode
 
 DEFAULT = Path(__file__).resolve().parents[4] / "config/default.toml"
 LIMITS = DEFAULT.with_name("risk_limits.toml")
+GATES = DEFAULT.with_name("gates.toml")
 SECRET = "planted-secret-value"  # noqa: S105
 KEY = base64.b64encode(bytes(range(32))).decode()
 ENV = {"QUANTDESK__DATABASE__PASSWORD": SECRET, "QUANTDESK__SECURITY__MASTER_KEY": KEY}
@@ -20,6 +21,7 @@ def changed(tmp_path: Path, old: str, new: str) -> Path:
     path = tmp_path / "config.toml"
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
     shutil.copy(LIMITS, tmp_path)
+    shutil.copy(GATES, tmp_path)
     return path
 
 

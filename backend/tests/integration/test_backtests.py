@@ -37,7 +37,7 @@ OWNER = uuid4()
 
 @pytest.fixture
 def clock() -> SimulatedClock:
-    return SimulatedClock(day_bars([100.0])[0].end + timedelta(days=400))
+    return SimulatedClock(day_bars([100.0])[0].end + timedelta(days=700))
 
 
 def daily(prices: str = "raw", **changes: Any) -> dict[str, Any]:
@@ -188,7 +188,7 @@ async def test_problems_are_told(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> N
 
 async def test_the_guard_is_asked_again_before_the_test(lab: Lab) -> None:
     class Closed:
-        async def check(self, setup: Setup, instrument_ids: Sequence[UUID]) -> None:
+        async def check(self, setup: Setup) -> None:
             raise BacktestError("closed now")
 
     item = await lab.ask()
