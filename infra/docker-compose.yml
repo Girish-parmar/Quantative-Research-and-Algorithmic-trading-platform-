@@ -126,6 +126,18 @@ services:
     stop_grace_period: 20s
     restart: unless-stopped
 
+  # Backtests, one after the other. It never sends an order to a broker.
+  research:
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.research"]
+    environment: *backend-environment
+    volumes: ["../config:/config:ro", "history:/history:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    stop_grace_period: 20s
+    restart: unless-stopped
+
   # Stops trading when something is wrong. It waits for nothing, because it must also start when the
   # database is down.
   watchdog:

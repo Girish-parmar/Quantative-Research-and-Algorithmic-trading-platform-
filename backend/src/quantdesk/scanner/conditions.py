@@ -29,6 +29,8 @@ MAX_BEHIND = 1
 """How many finished bars may be missing at the end."""
 
 type Scalar = int | Decimal | str | bool
+type Line = np.ndarray[tuple[int], np.dtype[np.float64]]
+"""One value for every bar."""
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,59}")
 _PARAMETER = re.compile(r"\$[a-z][a-z0-9_]{0,39}")
@@ -457,6 +459,29 @@ class ConditionEngine:
                 await self._read_measures([rank_by], job)
             yield _answer(condition, job, met, rank_by)
 
+    async def over_time(self, condition: Condition, view: View) -> Line:
+        """The answer after every bar: 1 is true, 0 is false, and not a number is unknown.
+
+        Only for a fast first look at research. Prices and indicators are possible, measures are not.
+        """
+        lines: dict[Operand, Line] = {}
+        for item in operands(condition):
+            lines[item] = await self._line(item, view.bars)
+        return _judge_all(condition, lines)
+
+    async def _line(self, item: Operand, bars: Bars) -> Line:
+        if isinstance(item, Number) and isinstance(item.value, Decimal):
+            return np.full(len(bars), float(item.value))
+        if isinstance(item, PriceValue):
+            found: Line = getattr(bars, item.column)
+            return found
+        if not isinstance(item, IndicatorValue):
+            raise ConditionError(f"Only prices and indicators can be used here, and {item} is neither.")
+        (values,) = await self._indicators.compute_many(
+            item.name, dict(item.parameters), [bars], version=item.version
+        )
+        return _output(values, item)
+
     async def _read_prices(self, wanted: Sequence[Operand], jobs: Sequence[_Work]) -> None:
         usable = []
         for job in jobs:
@@ -516,6 +541,35 @@ class ConditionEngine:
                 job.readings[item] = Reading(float(value), delayed=measure.delayed)
 
 
+def _judge_all(condition: Condition, lines: Mapping[Operand, Line]) -> Line:
+    if isinstance(condition, Comparison):
+        return _compare_all(condition.op, lines[condition.left], lines[condition.right])
+    parts = np.array([_judge_all(part, lines) for part in condition.parts])
+    decides = 1.0 if condition.how == "any" else 0.0
+    rest = np.where(np.isnan(parts).any(axis=0), np.nan, 1 - decides)
+    return np.where((parts == decides).any(axis=0), decides, rest)
+
+
+def _compare_all(op: Op, left: Line, right: Line) -> Line:
+    left, right = (np.where(np.isfinite(line), line, np.nan) for line in (left, right))
+    unknown = np.isnan(left) | np.isnan(right)
+    simple = {
+        Op.ABOVE: np.greater,
+        Op.AT_LEAST: np.greater_equal,
+        Op.BELOW: np.less,
+        Op.AT_MOST: np.less_equal,
+    }
+    if op in simple:
+        return np.where(unknown, np.nan, simple[op](left, right))
+    before_left, before_right = (np.concatenate(([np.nan], line[:-1])) for line in (left, right))
+    unknown |= np.isnan(before_left) | np.isnan(before_right)
+    if op is Op.CROSSES_ABOVE:
+        met = (before_left <= before_right) & (left > right)
+    else:
+        met = (before_left >= before_right) & (left < right)
+    return np.where(unknown, np.nan, met)
+
+
 def _last(bars: Bars, count: int) -> Bars:
     if len(bars) <= count:
         return bars
@@ -532,11 +586,11 @@ def _bar_problem(view: View) -> str:
     return ""
 
 
-def _output(values: Values, item: IndicatorValue) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+def _output(values: Values, item: IndicatorValue) -> Line:
     return values[item.output]
 
 
-def _newest(line: np.ndarray[tuple[int], np.dtype[np.float64]], name: str, view: View) -> Reading:
+def _newest(line: Line, name: str, view: View) -> Reading:
     now, before = (
         float(line[place]) if len(line) >= -place and isfinite(line[place]) else None for place in (-1, -2)
     )

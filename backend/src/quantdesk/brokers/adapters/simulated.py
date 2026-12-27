@@ -13,6 +13,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
+from itertools import takewhile
 from math import gcd
 from pathlib import Path
 from typing import Protocol
@@ -338,7 +339,8 @@ class SimulatedBroker:
         """The messages after this number, and the number of the newest one."""
         ready = self._clock.now() - self.faults.late
         async with self._open(account_id) as books:
-            found = [u for u in books.updates if _number(u) > last and u.order.updated_at <= ready]
+            new = takewhile(lambda update: _number(update) > last, reversed(books.updates))  # in their order
+            found = [update for update in new if update.order.updated_at <= ready][::-1]
         return max([last, *map(_number, found)]), self.faults.deliver(found)
 
     async def on_quote(self, quote: Quote) -> None:
@@ -407,6 +409,11 @@ class SimulatedBroker:
             if quantity and worth > 0:
                 side = 1 if item.right is Right.CALL else -1
                 _move(books, under, quantity * item.multiplier * side, item.strike)
+
+    async def charge(self, amount: Decimal) -> None:
+        """What holding costs, such as the fee for borrowed shares. Only a backtest uses it."""
+        async with self._open() as books:
+            books.cash -= amount
 
     async def end_day(self) -> None:
         """Every order is for one day."""

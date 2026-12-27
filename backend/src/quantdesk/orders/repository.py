@@ -1,6 +1,6 @@
 """Saved orders, their story, the trades of the broker and every comparison with it."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -419,13 +419,29 @@ class OrdersInMemory:
         self._fills: dict[tuple[UUID, str], Fill] = {}
         self._waiting: dict[tuple[UUID, str], None] = {}
         self._checks: list[Check] = []
+        # So that a long test does not search all of its orders again and again.
+        self._account: dict[UUID, list[str]] = {}
+        self._open: dict[UUID, dict[str, None]] = {}
+        self._of_order: dict[str, list[tuple[UUID, str]]] = {}
+        self._settled: set[str] = set()
+        """Ended, with every fill in the ledger. A change takes an order out of it."""
 
     async def add(self, order: SavedOrder) -> SavedOrder:
         if order.id not in self._orders:
-            self._orders[order.id] = order
+            self._keep(order)
+            self._account.setdefault(order.intent.account_id, []).append(order.id)
             self._story[order.id] = {}
             self._tell(order.id, own_event(None, order))
         return self._orders[order.id]
+
+    def _keep(self, order: SavedOrder) -> None:
+        self._orders[order.id] = order
+        self._settled.discard(order.id)
+        found = self._open.setdefault(order.intent.account_id, {})
+        if order.is_open:
+            found.setdefault(order.id)
+        else:
+            found.pop(order.id, None)
 
     def _tell(self, order_id: str, event: OrderEvent | None) -> None:
         if event is not None:
@@ -440,7 +456,7 @@ class OrdersInMemory:
             raise OrderStateError("This order does not exist.")
         if message is not None and message.event_id in self._story[client_order_id]:
             return before
-        fills = [fill for fill in self._fills.values() if fill.client_order_id == client_order_id]
+        fills = await self.fills(client_order_id)
         better: Fill | None = None
         if message is not None and message.fill is not None:
             old = self._fills.get((before.intent.account_id, message.fill.broker_fill_id))
@@ -452,20 +468,22 @@ class OrdersInMemory:
             self._tell(client_order_id, broker_event(message))
         if better is not None:
             key = (before.intent.account_id, better.broker_fill_id)
+            if key not in self._fills:
+                self._of_order.setdefault(client_order_id, []).append(key)
             self._fills[key] = better
             self._waiting[key] = None
+            self._settled.discard(client_order_id)
         if order != before:
             order = replace(order, version=before.version + 1)
-            self._orders[client_order_id] = order
+            self._keep(order)
             self._tell(client_order_id, own_event(before, order))
         return order
 
     def _of(self, account_id: UUID) -> list[SavedOrder]:
-        found = [order for order in self._orders.values() if order.intent.account_id == account_id]
-        return sorted(found, key=lambda order: (order.created_at, order.id))
+        return _in_order(self._orders[name] for name in self._account.get(account_id, ()))
 
     async def open(self, account_id: UUID) -> list[SavedOrder]:
-        return [order for order in self._of(account_id) if order.is_open]
+        return _in_order(self._orders[name] for name in self._open.get(account_id, ()))
 
     async def newest(self, account_id: UUID, limit: int) -> list[SavedOrder]:
         return sorted(self._of(account_id), key=lambda o: o.created_at, reverse=True)[:limit]
@@ -479,7 +497,7 @@ class OrdersInMemory:
         return mine[-limit:]
 
     async def fills(self, client_order_id: str) -> list[Fill]:
-        return [fill for fill in self._fills.values() if fill.client_order_id == client_order_id]
+        return [self._fills[key] for key in self._of_order.get(client_order_id, ())]
 
     async def story(self, client_order_id: str) -> list[OrderEvent]:
         found = self._story.get(client_order_id, {}).values()
@@ -505,13 +523,17 @@ class OrdersInMemory:
         return [order for order in self._of(account_id) if order.entry_id == entry_id]
 
     async def unsettled(self, account_id: UUID, since: datetime) -> frozenset[str]:
-        orders = [
-            order
-            for order in self._orders.values()
-            if order.intent.account_id == account_id and order.updated_at >= since
-        ]
-        known = [fill for key, fill in self._fills.items() if key not in self._waiting]
-        return _unsettled(orders, known)
+        found = set()
+        for name in self._account.get(account_id, ()):
+            order = self._orders[name]
+            if name in self._settled or order.updated_at < since:
+                continue
+            keys = self._of_order.get(name, ())
+            if _unsettled([order], [self._fills[key] for key in keys if key not in self._waiting]):
+                found.add(name)
+            elif not order.is_open:
+                self._settled.add(name)
+        return frozenset(found)
 
     async def not_in_ledger(self, account_id: UUID) -> list[tuple[SavedOrder, Fill]]:
         found = [self._fills[key] for key in self._waiting if key[0] == account_id]
@@ -525,5 +547,9 @@ class OrdersInMemory:
         self._checks.append(check)
 
     async def last_check(self, account_id: UUID, *, clean: bool = False) -> Check | None:
-        found = [c for c in self._checks if c.account_id == account_id and (c.is_clean or not clean)]
-        return found[-1] if found else None
+        mine = (check for check in reversed(self._checks) if check.account_id == account_id)
+        return next((check for check in mine if check.is_clean or not clean), None)
+
+
+def _in_order(orders: Iterable[SavedOrder]) -> list[SavedOrder]:
+    return sorted(orders, key=lambda order: (order.created_at, order.id))

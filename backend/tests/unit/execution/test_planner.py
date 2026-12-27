@@ -134,6 +134,14 @@ def test_the_limit_is_the_worst_price_that_is_shown(legs: tuple[Leg, ...], price
     assert limit_price(legs, KNOWN) == D(price)
 
 
+def test_the_limit_leaves_room_for_the_size_and_more_when_leaving() -> None:
+    known = {ACME.id: facts(ACME, "100", room=D("0.002"))}
+    out = replace(leg(ACME, SELL, 1), opens_position=False)
+    assert limit_price((leg(ACME, BUY, 1),), known) == D("100.22")  # 100.01 and 0.2%, rounded up
+    assert limit_price((leg(ACME, SELL, 1),), known) == D("99.79")
+    assert limit_price((out,), known) == D("99.59")
+
+
 def test_without_a_price_there_is_no_order() -> None:
     for known in ({}, {ACME.id: facts(ACME, "1", ask=None)}):
         with pytest.raises(NoOrderError, match="no price"):

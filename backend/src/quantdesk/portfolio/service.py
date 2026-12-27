@@ -396,3 +396,69 @@ def _greeks(lots: Lots, items: Mapping[UUID, Instrument], marks: Mapping[UUID, M
         underlying: Greeks(*(_sum(column) for column in zip(*rows, strict=True)))
         for underlying, rows in parts.items()
     }
+
+
+class BooksInMemory:
+    """The ledger of one account in a backtest. The arithmetic is the same as for a paper account."""
+
+    def __init__(
+        self,
+        account: Account,
+        clock: Clock,
+        items: Mapping[UUID, Instrument],
+        marks: Callable[[], Mapping[UUID, Mark]],
+    ) -> None:
+        self._account = account
+        self._clock = clock
+        self._items = items
+        self._marks = marks
+        self._lines: list[Saved] = []
+        self._by_reference: dict[str, Saved] = {}
+        self._totals = dict.fromkeys(Book, ZERO)
+        self._lots: dict[Holder, Lot] = {}
+        self._values: list[SavedValue] = []
+
+    def add(self, change: Transaction) -> Saved:
+        known = self._by_reference.get(change.details.reference)
+        if known is not None:
+            return known
+        saved = Saved(new_id(), self._account.id, len(self._lines) + 1, self._clock.now(), change)
+        self._lines.append(saved)
+        self._by_reference[change.details.reference] = saved
+        self._lots = ledger.after(self._lots, [change])
+        for entry in change.entries:
+            self._totals[entry.book] += entry.amount
+        return saved
+
+    async def account(self, account_id: UUID) -> Account:
+        return self._account
+
+    async def lots(self, account_id: UUID) -> dict[Holder, Lot]:
+        return dict(self._lots)
+
+    async def history(self, account_id: UUID, *, newest: int | None = None) -> list[Saved]:
+        return self._lines[-newest:] if newest else list(self._lines)
+
+    async def value(self, account_id: UUID) -> AccountValue:
+        now = self._clock.now()
+        missing = sum(not line.change.fees_known for line in self._lines)
+        return valued(account_id, now, self._lots, self._totals, self._items, self._marks(), missing)
+
+    async def values(self, account_id: UUID) -> Sequence[SavedValue]:
+        return self._values
+
+    async def save_value(self) -> None:
+        value = await self.value(self._account.id)
+        if value.equity is None:
+            raise PortfolioError("The account cannot be valued, because a price is missing.")
+        self._values.append(
+            SavedValue(self._account.id, value.as_of, value.equity, value.cash, value.deposits)
+        )
+
+    async def record_fill(self, account_id: UUID, fill: Fill, details: Details) -> Saved:
+        details = replace(details, at=fill.filled_at, reference=_of_fill(fill), order_id=fill.client_order_id)
+        return self.add(ledger.fill(self._items[fill.instrument_id], fill, self._lots, details))
+
+    async def record_shared_fill(self, account_id: UUID, fill: Fill, details: Details) -> None:
+        """Only the watchdog makes such fills, and there is none in a backtest."""
+        raise PortfolioError("A backtest has no emergency.")

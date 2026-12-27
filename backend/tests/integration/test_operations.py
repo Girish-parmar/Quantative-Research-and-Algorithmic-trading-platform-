@@ -349,6 +349,7 @@ async def test_the_owner_sees_health_errors_and_backups(container: Container, ow
             "marketdata": False,
             "trader": False,
             "watchdog": False,
+            "research": False,
         }
         assert health["versions"]["postgresql"].startswith("17")
         assert health["ok"] is False

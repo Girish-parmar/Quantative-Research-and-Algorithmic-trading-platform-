@@ -39,6 +39,8 @@ class Facts:
     gamma: Decimal | None = None
     margin: Decimal | None = None
     """What the broker asks for one futures contract."""
+    room: Decimal = ZERO
+    """How much worse than shown the price of an allowed order may become, as a share of it."""
 
     @property
     def middle(self) -> Decimal:

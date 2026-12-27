@@ -13,14 +13,14 @@ import pytest
 from order_samples import ACCOUNT, ACME, MINUTE, OTHER, Desk, intent
 
 import quantdesk
-from quantdesk.brokers.adapters.simulated import SimulatedBroker
+from quantdesk.brokers.adapters.simulated import ShownPrice, SimulatedBroker
 from quantdesk.brokers.errors import BrokerDownError, BrokerLoginError
 from quantdesk.brokers.models import BrokerPosition
 from quantdesk.core.domain import Mode, Purpose
 from quantdesk.core.domain import OrderState as S
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.orders.errors import DuplicateOrderError, OrderStateError
-from quantdesk.orders.models import Problem, SavedOrder
+from quantdesk.orders.models import Message, Problem, SavedOrder
 from quantdesk.orders.service import AccountSnapshot
 from quantdesk.portfolio.errors import LedgerMismatchError, PortfolioError
 from quantdesk.portfolio.models import SavedValue
@@ -706,3 +706,24 @@ async def test_the_first_day_of_an_account() -> None:
     desk.books.marks.clear()
     seen = await desk_reader(desk).read(intent(1), desk.clock.now())
     assert (seen.equity, seen.day_start_equity, seen.peak_equity) == (None, None, None)
+
+
+async def test_fees_that_come_later_make_an_ended_order_unsettled_again(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unknown(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(ShownPrice, "fees", unknown)
+    order = await desk.buy()
+    await desk.price(ACME, "100")
+    await desk.hear()
+    assert not await desk.orders.unsettled(ACCOUNT)
+    (fill,) = await desk.store.fills(order.id)
+    news = await desk.broker.find(order.id)
+    assert news is not None
+    corrected = Message("later", desk.clock.now(), news, replace(fill, fees=D(2)))
+    await desk.store.change(order.id, lambda before, _: before, corrected)
+    assert await desk.orders.unsettled(ACCOUNT) == {order.id}
+    await desk.store.in_ledger(ACCOUNT, fill)
+    assert not await desk.orders.unsettled(ACCOUNT)

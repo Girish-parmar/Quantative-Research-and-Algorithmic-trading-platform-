@@ -46,7 +46,10 @@ class Scene:
 
 
 def limit_price(legs: Sequence[Leg], facts: Mapping[UUID, Facts]) -> Decimal:
-    """The worst price that is shown now, for one unit. Several legs have one net price."""
+    """The worst price that is shown now, for one unit, with room for the effect of the size.
+
+    Several legs have one net price. A way out gets twice the room, because it may be larger than an entry.
+    """
     total, ticks = ZERO, []
     for leg in legs:
         found = facts.get(leg.instrument_id)
@@ -56,6 +59,8 @@ def limit_price(legs: Sequence[Leg], facts: Mapping[UUID, Facts]) -> Decimal:
         if shown is None:
             raise NoOrderError("There is no price now.")
         ticks.append(found.instrument.tick_size)
+        room = found.room if leg.opens_position else 2 * found.room
+        shown *= 1 + (room if leg.side is Side.BUY else -room)
         total += signed(leg) * shown if len(legs) > 1 else shown
     if len(legs) > 1:
         total /= units_of(legs)

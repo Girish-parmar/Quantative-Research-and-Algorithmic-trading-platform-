@@ -27,13 +27,15 @@ _SETTLED = frozenset({Kind.ASSIGNMENT, Kind.EXERCISE, Kind.EXPIRY})
 
 def find_trades(history: Iterable[Saved]) -> list[Trade]:
     """Every trade, open or closed, in the order in which it began."""
-    finder = _Finder()
+    finder = Finder()
     for saved in history:
         finder.take(saved)
     return finder.trades
 
 
-class _Finder:
+class Finder:
+    """Takes the lines of a ledger one after the other, in their order."""
+
     def __init__(self) -> None:
         self.trades: list[Trade] = []
         self._of_fill: dict[str, Trade] = {}

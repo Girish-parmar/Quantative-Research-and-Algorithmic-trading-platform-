@@ -1,6 +1,7 @@
 """The only place where adapters are chosen and connected."""
 
 import asyncio
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -10,6 +11,7 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
 from itertools import cycle
+from pathlib import Path
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -20,10 +22,14 @@ from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
 
+import quantdesk
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.crypto import SecretBox
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
+from quantdesk.backtest.models import Setup
+from quantdesk.backtest.repository import SavedBacktests
+from quantdesk.backtest.service import BacktestParts, BacktestService, is_real_test
 from quantdesk.brokers.adapters.alpaca import AlpacaBroker, read_keys
 from quantdesk.brokers.adapters.ibkr import (
     Contracts,
@@ -89,7 +95,7 @@ from quantdesk.orders.service import OrderParts, OrderService
 from quantdesk.parameters.service import ParameterService
 from quantdesk.performance.models import Trade
 from quantdesk.performance.service import PerformanceService
-from quantdesk.performance.trades import find_trades
+from quantdesk.performance.trades import Finder
 from quantdesk.portfolio.models import Mark
 from quantdesk.portfolio.ports import PortfolioReader
 from quantdesk.portfolio.service import PortfolioService
@@ -102,7 +108,7 @@ from quantdesk.settings.service import SettingsService
 from quantdesk.sizing.service import SizingService
 from quantdesk.slippage.errors import IlliquidError
 from quantdesk.slippage.liquidity import Limits, check_liquidity
-from quantdesk.slippage.models import START_K, Market, SquareRootImpact, expected_price
+from quantdesk.slippage.models import START_K, Market, SquareRootImpact, expected_price, room_for
 from quantdesk.slippage.service import SlippageService
 from quantdesk.strategies.compiler import Compiler
 from quantdesk.strategies.evaluator import Evaluator
@@ -548,11 +554,38 @@ class MinutePrices:
         return await self._livedata.bars(instrument_id, Timeframe.M1, start, end, as_of=self._clock.now())
 
 
-class NoEvidence:
-    """Until backtests and validation exist (T070, T071) nothing can show that a strategy was tested."""
+class Evidence:
+    """A strategy counts as tested after a whole backtest with costs. Nothing shows more yet (T071)."""
+
+    def __init__(self, database: Database) -> None:
+        self._backtests = SavedBacktests(database)
 
     async def shows(self, version_id: UUID, state: State, evidence_id: UUID) -> bool:
-        return False
+        if state is not State.TESTED:
+            return False
+        found = await self._backtests.get(evidence_id)
+        return found is not None and is_real_test(found, version_id)
+
+
+class OpenPrices:
+    """No prices are kept for a final test yet (T071)."""
+
+    async def check(self, setup: Setup, instrument_ids: Sequence[UUID]) -> None:
+        return None
+
+
+def limits_hash(settings: Settings) -> str:
+    """The owner's limits decide what a test may do, so each result remembers them."""
+    text = settings.order_limits.model_dump_json() + settings.risk_limits.model_dump_json()
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def code_version() -> str:
+    """Changes with every change of our code, so an old result is never mixed up with a new one."""
+    found, root = hashlib.sha256(), Path(quantdesk.__file__).parent
+    for path in sorted(root.rglob("*.py")):
+        found.update(str(path.relative_to(root)).encode() + path.read_bytes())
+    return f"{quantdesk.__version__}+{found.hexdigest()[:12]}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -672,8 +705,10 @@ class LiveFacts:
         costs: CostService,
         brokers: BrokerService,
         options: LiveOptions,
+        limits: OrderLimits,
     ) -> None:
         self._options = options
+        self._most = limits.max_share_of_daily_volume
         self._livedata = livedata
         self._instruments = instruments
         self._daily = daily
@@ -690,10 +725,11 @@ class LiveFacts:
             if item is None or price is None:
                 continue
             usable = watched.status in self._USABLE
-            volume = (await self._daily.of(item.id, as_of)).volume
+            daily = await self._daily.of(item.id, as_of)
             bid, ask = (price.bid, price.ask) if usable else (None, None)
             delta, gamma = await self._greeks(item, as_of)
-            found[item.id] = Facts(item, bid, ask, price.priced_at, volume, delta, gamma)
+            room = room_for(daily.volatility, self._most)
+            found[item.id] = Facts(item, bid, ask, price.priced_at, daily.volume, delta, gamma, room=room)
         return found
 
     async def _greeks(self, item: Instrument, as_of: datetime) -> tuple[Decimal | None, Decimal | None]:
@@ -733,7 +769,7 @@ class LedgerTrades:
 
     def __init__(self, books: PortfolioReader) -> None:
         self._books = books
-        self._known: dict[UUID, tuple[int, list[Trade]]] = {}
+        self._known: dict[UUID, tuple[int, Finder]] = {}
 
     async def of(self, run: Run, since: datetime) -> Trades:
         mine = [t for t in await self._all(run.account_id) if t.strategy_version_id == run.version_id]
@@ -755,12 +791,20 @@ class LedgerTrades:
         )
 
     async def _all(self, account_id: UUID) -> list[Trade]:
+        """Only the new lines are read. Their numbers have no gap."""
+        done, finder = self._known.get(account_id, (0, Finder()))
         newest = await self._books.history(account_id, newest=1)
         number = newest[-1].number if newest else 0
-        if account_id not in self._known or self._known[account_id][0] != number:
-            history = await self._books.history(account_id)
-            self._known[account_id] = (history[-1].number if history else 0, find_trades(history))
-        return self._known[account_id][1]
+        if number > done:
+            lines = await self._books.history(account_id, newest=number - done)
+            if lines[0].number > done + 1:  # more came in between the two questions
+                lines = await self._books.history(account_id)
+            for saved in lines:
+                if saved.number > done:
+                    finder.take(saved)
+                    done = saved.number
+            self._known[account_id] = done, finder
+        return finder.trades
 
 
 class LiveList:
@@ -919,7 +963,10 @@ class Container:
     features: FeatureService
     options_analytics: OptionsAnalyticsService
     scanner: ScannerService
+    measures: KnownMeasures
+    strategy_events: StrategyEvents
     strategies: StrategyService
+    backtests: BacktestService
     portfolio: PortfolioService
     performance: PerformanceService
     daily: DailyFacts
@@ -991,10 +1038,11 @@ def build_container(
     options = LiveOptions(prices, login, instruments, livedata, max_price_age)
     bars = StoredBars(history, instruments, calendar, market_events, livedata)
     measures = KnownMeasures(volatility, options_analytics)
-    evaluator = Evaluator(indicators, measures, StrategyEvents(market_events))
+    strategy_events = StrategyEvents(market_events)
+    evaluator = Evaluator(indicators, measures, strategy_events)
     runner = StrategyRunner(evaluator, bars, options, SavedActions(database))
     strategies = StrategyService(
-        database, clock, Compiler(indicators, measures, instruments), runner, indicators, NoEvidence()
+        database, clock, Compiler(indicators, measures, instruments), runner, indicators, Evidence(database)
     )
     portfolio = PortfolioService(database, clock, instruments, LiveMarks(livedata))
     costs, daily = CostService.load(), DailyFacts(bars, history)
@@ -1018,7 +1066,7 @@ def build_container(
         clock,
     )
     ask = settings.risk_limits.live.require_approval_per_order
-    facts = LiveFacts(livedata, instruments, daily, costs, brokers, options)
+    facts = LiveFacts(livedata, instruments, daily, costs, brokers, options, settings.order_limits)
     emergency = EmergencyService(
         database,
         clock,
@@ -1056,6 +1104,7 @@ def build_container(
             slippage,
         )
     )
+    version = code_version()
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -1100,7 +1149,14 @@ def build_container(
         indicators=indicators,
         options_analytics=options_analytics,
         scanner=ScannerService(database, clock, bars, indicators, measures),
+        measures=measures,
+        strategy_events=strategy_events,
         strategies=strategies,
+        backtests=BacktestService(
+            BacktestParts(
+                SavedBacktests(database), strategies, OpenPrices(), clock, version, limits_hash(settings)
+            )
+        ),
         portfolio=portfolio,
         performance=PerformanceService(
             database, clock, calendar, portfolio, instruments, MinutePrices(livedata, clock)

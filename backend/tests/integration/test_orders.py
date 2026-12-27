@@ -78,11 +78,15 @@ class Trading:
         )
 
 
-async def month_of_days(container: Container, item: UUID) -> None:
+async def month_of_days(container: Container, item: UUID, swing: str = "0") -> None:
+    """Every second day closes higher by `swing`."""
     now = container.clock.now()
     days = [d for d in container.calendar.sessions(now - timedelta(days=50), now) if d.closes < now][-25:]
     price = D(100)
-    rows = tuple(RawBar(d.opens, d.closes, price, price, price, price, D(1_000_000)) for d in days)
+    rows = tuple(
+        RawBar(d.opens, d.closes, price, price + D(swing), price, price + D(swing) * (i % 2), D(1_000_000))
+        for i, d in enumerate(days)
+    )
     series = Series(item, Timeframe.D1, "sample", Adjustment.RAW)
     await container.history.save(
         Incoming(series, days[0].opens, days[-1].closes, rows, ((b"x", "csv"),)),

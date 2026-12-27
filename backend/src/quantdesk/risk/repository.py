@@ -102,17 +102,7 @@ class RiskTurn:
             .order_by(RiskDecisionRow.decided_at)
         )
         newest = {row.intent_id: _to_decision(row) for row in await self._session.scalars(query)}
-        return [
-            WorkingOrder(
-                intent_id,
-                found.intent.strategy_version_id,
-                scaled(found.intent, found.units).legs,
-                found.intent.limit_price,
-                sent=False,
-            )
-            for intent_id, found in newest.items()
-            if found.units
-        ]
+        return [_promised(found) for found in newest.values() if found.units]
 
     async def save(self, decision: Decision) -> None:
         intent = decision.intent
@@ -157,3 +147,40 @@ class SavedDecisions:
             query = query.where(RiskDecisionRow.account_id == account_id)
         async with self._database.transaction() as session:
             return [_to_decision(row) for row in await session.scalars(query)]
+
+
+class DecisionsInMemory:
+    """For a backtest. Only one order is decided at a time there, so nothing has to be locked."""
+
+    def __init__(self) -> None:
+        self._decisions: dict[UUID, Decision] = {}
+        self._recent: list[Decision] = []
+
+    @asynccontextmanager
+    async def turn(self, account_id: UUID) -> AsyncIterator["DecisionsInMemory"]:
+        yield self
+
+    async def approvals(self, now: datetime) -> list[WorkingOrder]:
+        self._recent = [item for item in self._recent if item.expires_at > now]
+        newest = {item.intent.intent_id: item for item in self._recent}
+        return [_promised(item) for item in newest.values() if item.units]
+
+    async def save(self, decision: Decision) -> None:
+        self._decisions[decision.id] = decision
+        self._recent.append(decision)
+
+    async def get(self, decision_id: UUID) -> Decision | None:
+        return self._decisions.get(decision_id)
+
+    async def newest(self, account_id: UUID | None, limit: int) -> list[Decision]:
+        return list(self._decisions.values())[::-1][:limit]
+
+
+def _promised(found: Decision) -> WorkingOrder:
+    return WorkingOrder(
+        found.intent.intent_id,
+        found.intent.strategy_version_id,
+        scaled(found.intent, found.units).legs,
+        found.intent.limit_price,
+        sent=False,
+    )

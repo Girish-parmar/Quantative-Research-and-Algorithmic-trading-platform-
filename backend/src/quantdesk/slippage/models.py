@@ -14,6 +14,9 @@ from quantdesk.slippage.errors import SlippageError
 START_K = Decimal(1)
 """The strength of the size effect until there are enough fills (my choice)."""
 
+_MOST_ROOM = Decimal("0.01")
+"""Risk refuses a limit that is 2% away from the middle price (my choice)."""
+
 
 @dataclass(frozen=True, slots=True)
 class Market:
@@ -106,6 +109,11 @@ def expected_price(
         return ((market.middle + distance) / tick).to_integral_value(rounding=ROUND_CEILING) * tick
     price = ((market.middle - distance) / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
     return max(price, Decimal(0))
+
+
+def room_for(volatility: Decimal | None, most: Decimal, k: Decimal = START_K) -> Decimal:
+    """How far the largest allowed order moves the price. `most` is its share of the daily volume."""
+    return Decimal(0) if volatility is None else min(k * volatility * most.sqrt(), _MOST_ROOM)
 
 
 @dataclass(frozen=True, slots=True)

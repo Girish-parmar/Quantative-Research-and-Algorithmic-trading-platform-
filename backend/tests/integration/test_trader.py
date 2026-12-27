@@ -399,3 +399,33 @@ async def test_the_program_cannot_change_what_was_deployed(desk: Desk) -> None:
         with pytest.raises(ProgrammingError, match="permission denied"):
             async with desk.container.database.transaction() as session:
                 await session.execute(text(change))
+
+
+async def test_an_order_fills_although_its_size_moves_the_price(container: Container) -> None:
+    """The simulated broker adds the effect of the size to the price. The limit has to leave room for it."""
+    account = (await container.portfolio.open_account("Paper", Mode.PAPER, by=OWNER)).id
+    await container.portfolio.deposit(account, D(120_000), Details(NOW, "start", "t"))
+    await container.brokers.connect(account, BrokerName.SIMULATED, {"cash": "120000"}, by=OWNER)
+    item = await add_share(container)
+    await container.livedata.watch(item)
+    await month_of_days(container, item, swing="3")
+    desk = Desk(container, account, item)
+    await desk.price("100")
+    (found,) = (await container.engine._parts.market.facts([item], NOW)).values()
+    assert D("0.002") < found.room <= D("0.01")
+    await desk.put(rules(entry=compare(CLOSE, ">", 1), exit=compare(CLOSE, "<", 1)))
+    price, minutes = D(100), [NOW + n * MINUTE for n in range(3)]
+    bars = [Bar(item, at, at + MINUTE, at + MINUTE, price, price, price, price, D(1000)) for at in minutes]
+    live = live_prices(desk, bars)
+
+    async def after(_: int) -> None:
+        await live.save_prices()
+        await Trader(container, account).turn()
+        await desk.hear()
+
+    await live.run_once(Played(container.clock, bars, after))  # type: ignore[arg-type]
+    first = (await desk.all())[0]
+    (fill, *_) = await container.orders.fills(first.id)
+    assert first.state is OrderState.FILLED
+    assert first.seen is not None and first.intent.limit_price is not None
+    assert first.seen.ask < fill.price <= first.intent.limit_price
