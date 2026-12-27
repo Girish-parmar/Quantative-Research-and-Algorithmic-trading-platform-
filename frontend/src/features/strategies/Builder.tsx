@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { api, ok, Problem, type Schemas } from "../../shared/api";
 import { NumberField, Select } from "../../shared/inputs";
 import { Loaded } from "../../shared/Loaded";
@@ -6,9 +6,8 @@ import { ADJUSTED, TIMEFRAMES } from "../../shared/PriceChoice";
 import { omit } from "../../shared/omit";
 import { useUnsaved } from "../../shared/router";
 import { Button, Note, Panel, ProblemNote, TextField, useAction } from "../../shared/ui";
-import { useData } from "../../shared/useData";
 import { ParametersEditor } from "../parameters/ParametersEditor";
-import { useBlocks } from "./blocks";
+import { usePalette } from "./blocks";
 import { ConditionEditor, PaletteContext } from "./ConditionEditor";
 import { type Doc, type EventRule, type Execution, freeName, newCondition, newSet } from "./document";
 import { SetEditor } from "./SetEditor";
@@ -29,8 +28,6 @@ function placed(error: unknown): { place: string; text: string }[] {
 
 export function Builder({ start, mayChange, saved }: { start: Doc; mayChange: boolean; saved: (version: Version) => void }) {
   const [doc, setDoc] = useState(start);
-  const blocks = useBlocks();
-  const models = useData(["research", "models"], () => ok(api.GET("/api/v1/models")));
   const changed = JSON.stringify(doc) !== JSON.stringify(start);
   useUnsaved(changed);
   const [fine, setFine] = useState(false);
@@ -51,16 +48,10 @@ export function Builder({ start, mayChange, saved }: { start: Doc; mayChange: bo
     return found.length ? <p className="mistake" key={place}>{found.map((item) => item.text).join(" ")}</p> : null;
   };
   const parameters = doc.parameters ?? {};
-  const names = Object.keys(parameters).join(" ");
-  const palette = useMemo(() => ({
-    indicators: blocks.indicators.data ?? [],
-    measures: blocks.measures.data ? [...blocks.measures.data.general, ...blocks.measures.data.position, ...blocks.measures.data.strategy] : [],
-    parameters: names ? names.split(" ") : [],
-    models: (models.data ?? []).map((item) => ({ id: item.id, words: `Model ${String(item.number)} (${item.method}, ${item.state})` })),
-  }), [blocks.indicators.data, blocks.measures.data, names, models.data]);
+  const { from, palette } = usePalette({ held: true, parameters: Object.keys(parameters).join(" ") });
 
   return (
-    <Loaded from={blocks.indicators}>{() => (
+    <Loaded from={from}>{() => (
       <PaletteContext value={palette}>
         <fieldset className="plain" disabled={!mayChange}>
           <Panel title="What it is">

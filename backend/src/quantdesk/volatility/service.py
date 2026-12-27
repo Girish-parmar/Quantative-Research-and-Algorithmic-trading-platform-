@@ -125,6 +125,19 @@ class VolatilityService:
         async with self._database.transaction() as session:
             return await VolatilityRepository(session).levels(underlying_id, first, last, as_of)
 
+    async def history(
+        self, underlying_id: UUID, *, days: int, as_of: datetime
+    ) -> list[tuple[date, Level | None]]:
+        """Every finished trading day. A day without a number stays empty, so that nobody draws a zero."""
+        sessions = [
+            s for s in self._calendar.sessions(as_of - timedelta(days=days), as_of) if s.closes <= as_of
+        ]
+        found = [s.opens.astimezone(_NEW_YORK).date() for s in sessions]
+        if not found:
+            return []
+        levels = await self.levels(underlying_id, found[0], found[-1], as_of=as_of)
+        return [(day, levels.get(day)) for day in found]
+
     async def versions(
         self, underlying_id: UUID, first: date, last: date, *, as_of: datetime
     ) -> list[tuple[date, Level]]:

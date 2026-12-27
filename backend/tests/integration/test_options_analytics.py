@@ -272,3 +272,23 @@ async def test_the_routes(container: Container, share: UUID) -> None:
         assert (
             await client.post("/api/v1/analytics/options/open-interest", json=same_day)
         ).status_code == 422
+
+
+async def test_the_history_of_the_ratios_leaves_missing_days_empty(container: Container, share: UUID) -> None:
+    await setup(container, share)  # nothing was reported for Monday yet
+    found = await container.options_analytics.history(share, days=10, as_of=NOW)
+    days = dict(found)
+    assert days[MONDAY] is None
+    friday = days[FRIDAY]
+    assert friday is not None
+    assert friday.ratio_interest == pytest.approx(1)
+    async with browser(create_app(container)) as client:
+        user = (await container.access.invite("Vera", Role.VIEWER)).user_id
+        client.cookies.set("__Host-session", await sign_in(container, user))
+        rows = (await client.get(f"/api/v1/analytics/options/{share}/history?days=10")).json()
+    by_day = {row["day"]: row for row in rows}
+    assert by_day[str(MONDAY)] == {
+        "day": str(MONDAY), "ratio_interest": None, "ratio_volume": None, "ratio_modified": None,
+        "source": None, "available_at": None,
+    }  # fmt: skip
+    assert by_day[str(FRIDAY)]["ratio_interest"] == pytest.approx(1)

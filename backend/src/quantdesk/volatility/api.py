@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
 
 from quantdesk.core.clock import Clock
@@ -16,6 +16,8 @@ from quantdesk.volatility.service import VolatilityService
 
 Exact = Annotated[str, StringConstraints(pattern=r"^\d{1,9}(\.\d{1,9})?$")]
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+Days = Annotated[int, Query(ge=1, le=1000)]
 
 
 class _Body(BaseModel):
@@ -85,6 +87,15 @@ class ReportView(BaseModel):
     forecast_tests: int
 
 
+class DayView(BaseModel):
+    """One trading day. Nothing means that there was no usable price of an option."""
+
+    day: date
+    value: float | None
+    source: str | None
+    available_at: datetime | None
+
+
 def measure_view(item: Measure) -> MeasureView:
     fields = {name: getattr(item, name) for name in MeasureView.model_fields if name != "details"}
     return MeasureView(**fields, details=dict(item.details))
@@ -109,6 +120,18 @@ def volatility_router(service: VolatilityService, clock: Clock) -> APIRouter:
             contracts=len(saved.contracts),
             without_value=without,
         )
+
+    @router.get("/{instrument_id}/history")
+    @requires(Permission.VIEW)
+    async def history(instrument_id: UUID, days: Days = 365) -> list[DayView]:
+        """Implied volatility for 30 days, on every finished trading day."""
+        found = await service.history(instrument_id, days=days, as_of=clock.now())
+        return [
+            DayView(day=day, value=None, source=None, available_at=None)
+            if level is None
+            else DayView(day=day, value=level.value, source=level.source, available_at=level.available_at)
+            for day, level in found
+        ]
 
     @router.get("/{instrument_id}")
     @requires(Permission.VIEW)

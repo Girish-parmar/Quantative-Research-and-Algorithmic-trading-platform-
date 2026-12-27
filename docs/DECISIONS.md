@@ -273,6 +273,10 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-265 | 2026-12-27 | T091, T092 | Every chart says the time of its newest number, how late it is, its source and how many numbers are missing. A chart cannot be made without these. A missing number leaves a hole. Every chart also has a table. | Task T092 asks for it; a rule in the code cannot be forgotten. |
 | D-266 | 2026-12-27 | T091, T093 | A draft can only be retired by hand on the strategy screen. A finished test is used as proof beside its result. Live trading has no button. | The server refuses a state without proof anyway. |
 | D-267 | 2026-12-27 | T091 | Own Python code is shown only to the owner. Formulas are for everybody who may do research. | The server has the same rule: a closed process is not a full barrier. |
+| D-268 | 2026-12-27 | T092 | Two routes give the history of implied volatility and of the put/call ratios, with one point for every finished trading day. | A chart can only leave a hole when the server says which days are missing. Only what was known at that moment is given. |
+| D-269 | 2026-12-27 | T092 | A symbol that a scan cannot judge is listed separately with its reason. | Missing data is not the same as "no". |
+| D-270 | 2026-12-27 | T092 | A scan offers only prices, indicators and models, not values of an open position or of a strategy. | A scan has no position, so such a condition could never be answered. |
+| D-271 | 2026-12-27 | T092 | The rotation chart is an open version of the relative rotation graph, and the screen says that commercial charts show other numbers. | The commercial formula is not public. The meaning of "RPG" is still to be confirmed by the owner. |
 
 ## Library licences
 

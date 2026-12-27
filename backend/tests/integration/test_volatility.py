@@ -283,3 +283,25 @@ async def test_the_routes(container: Container, share: UUID) -> None:
         assert (await client.get(future)).status_code == 422
         bad = await client.post("/api/v1/analytics/volatility/quotes", json=body | {"rate": 4})
         assert bad.status_code == 422
+
+
+async def test_the_history_has_every_trading_day_and_a_missing_one_stays_empty(
+    container: Container, share: UUID, clock: SimulatedClock
+) -> None:
+    friday, thursday, wednesday = LAST, date(2026, 2, 26), date(2026, 2, 25)
+    await keep_levels(container, share, {friday: 0.21, wednesday: 0.19})
+    found = await container.volatility.history(share, days=10, as_of=NOW)
+    days = dict(found)
+    assert [day for day, _ in found] == sorted(days)
+    three = [days[day] for day in (wednesday, thursday, friday)]
+    assert [level and level.value for level in three] == [0.19, None, 0.21]
+    assert date(2026, 2, 22) not in days  # a Sunday
+    early = await container.volatility.history(share, days=10, as_of=at(LAST, 12))
+    assert early[-1][0] == thursday  # the day is not over
+    async with browser(create_app(container)) as client:
+        user = (await container.access.invite("Vera", Role.VIEWER)).user_id
+        client.cookies.set("__Host-session", await sign_in(container, user))
+        rows = (await client.get(f"/api/v1/analytics/volatility/{share}/history?days=10")).json()
+    assert len(rows) == len(found)
+    assert rows[-2] == {"day": "2026-02-26", "value": None, "source": None, "available_at": None}
+    assert (rows[-1]["value"], rows[-1]["source"]) == (0.21, SOURCE)

@@ -719,6 +719,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/analytics/volatility/{instrument_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History
+         * @description Implied volatility for 30 days, on every finished trading day.
+         */
+        get: operations["history_api_v1_analytics_volatility__instrument_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/volatility/{instrument_id}": {
         parameters: {
             query?: never;
@@ -747,6 +767,26 @@ export interface paths {
         put?: never;
         /** Record */
         post: operations["record_api_v1_analytics_options_open_interest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/analytics/options/{instrument_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History
+         * @description The put-call ratios of every finished trading day.
+         */
+        get: operations["history_api_v1_analytics_options__instrument_id__history_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5273,6 +5313,27 @@ export interface components {
          * @enum {string}
          */
         quantdesk__optimize__search__Method: "grid" | "random" | "bayes";
+        /**
+         * DayView
+         * @description One trading day. A ratio that could not be made is empty, never zero.
+         */
+        quantdesk__options_analytics__api__DayView: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Ratio Interest */
+            ratio_interest: number | null;
+            /** Ratio Volume */
+            ratio_volume: number | null;
+            /** Ratio Modified */
+            ratio_modified: number | null;
+            /** Source */
+            source: string | null;
+            /** Available At */
+            available_at: string | null;
+        };
         /** SavedView */
         quantdesk__options_analytics__api__SavedView: {
             /**
@@ -5542,6 +5603,23 @@ export interface components {
         quantdesk__validation__api__ReportView: {
             check: components["schemas"]["quantdesk__validation__api__CheckView"];
             verdict: components["schemas"]["VerdictView"] | null;
+        };
+        /**
+         * DayView
+         * @description One trading day. Nothing means that there was no usable price of an option.
+         */
+        quantdesk__volatility__api__DayView: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Value */
+            value: number | null;
+            /** Source */
+            source: string | null;
+            /** Available At */
+            available_at: string | null;
         };
         /** ReportView */
         quantdesk__volatility__api__ReportView: {
@@ -7117,6 +7195,39 @@ export interface operations {
             };
         };
     };
+    history_api_v1_analytics_volatility__instrument_id__history_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                instrument_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["quantdesk__volatility__api__DayView"][];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
     report_api_v1_analytics_volatility__instrument_id__get: {
         parameters: {
             query: {
@@ -7172,6 +7283,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["quantdesk__options_analytics__api__SavedView"];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
+    history_api_v1_analytics_options__instrument_id__history_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                instrument_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["quantdesk__options_analytics__api__DayView"][];
                 };
             };
             /** @description It failed */

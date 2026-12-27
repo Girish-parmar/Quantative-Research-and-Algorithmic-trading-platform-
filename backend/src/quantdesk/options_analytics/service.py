@@ -176,6 +176,21 @@ class OptionsAnalyticsService:
                 )
         return totals
 
+    async def history(
+        self, underlying_id: UUID, *, days: int, as_of: datetime
+    ) -> list[tuple[date, DayTotals | None]]:
+        """Every finished trading day. A day that was not reported stays empty."""
+        sessions = [
+            s for s in self._calendar.sessions(as_of - timedelta(days=days), as_of) if s.closes <= as_of
+        ]
+        found = [_date(session) for session in sessions]
+        if not found:
+            return []
+        async with self._database.transaction() as session:
+            totals = await OpenInterestRepository(session).totals(underlying_id, found[0], found[-1], as_of)
+        by_day = {item.day: item for item in totals}
+        return [(day, by_day.get(day)) for day in found]
+
     # ---- the report ----
 
     async def report(

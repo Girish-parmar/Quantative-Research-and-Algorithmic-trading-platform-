@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
 from quantdesk.core.clock import Clock
@@ -20,6 +20,7 @@ from quantdesk.volatility.models import Detail, Measure, Quality
 
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 _LARGEST = 10**12
+Days = Annotated[int, Query(ge=1, le=1000)]
 
 
 class _Body(BaseModel):
@@ -130,6 +131,17 @@ class RotationView(BaseModel):
     past: PastView | None
 
 
+class DayView(BaseModel):
+    """One trading day. A ratio that could not be made is empty, never zero."""
+
+    day: date
+    ratio_interest: float | None
+    ratio_volume: float | None
+    ratio_modified: float | None
+    source: str | None
+    available_at: datetime | None
+
+
 def _summary(item: Summary) -> SummaryView:
     return SummaryView(**{name: getattr(item, name) for name in SummaryView.model_fields})
 
@@ -160,6 +172,16 @@ def options_router(service: OptionsAnalyticsService, clock: Clock) -> APIRouter:
         item = OpenInterestDay(body.underlying_id, body.day, body.available_at, body.source, contracts)
         saved = await service.record(item)
         return SavedView(day=saved.day, contracts=len(contracts), usable_from=saved.available_at)
+
+    @router.get("/{instrument_id}/history")
+    @requires(Permission.VIEW)
+    async def history(instrument_id: UUID, days: Days = 365) -> list[DayView]:
+        """The put-call ratios of every finished trading day."""
+        found = await service.history(instrument_id, days=days, as_of=clock.now())
+        names = [name for name in DayView.model_fields if name != "day"]
+        return [
+            DayView(day=day, **{name: getattr(item, name, None) for name in names}) for day, item in found
+        ]
 
     @router.get("/{instrument_id}")
     @requires(Permission.VIEW)

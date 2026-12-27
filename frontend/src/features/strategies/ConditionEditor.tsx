@@ -1,10 +1,9 @@
 import { createContext, useContext } from "react";
 import { NumberField, Select } from "../../shared/inputs";
 import { Button, Field } from "../../shared/ui";
-import { type Definition, type Indicator, named, OPS, words } from "./blocks";
+import { type Definition, named, OPS, type Palette, words } from "./blocks";
 import { type Comparison, type Condition, type Given, groupOf, type IndicatorUse, isGroup, madeGroup, type MeasureUse, newComparison, newCondition, type Operand } from "./document";
 
-export type Palette = { indicators: Indicator[]; measures: string[]; parameters: string[]; models: { id: string; words: string }[] };
 export const PaletteContext = createContext<Palette>({ indicators: [], measures: [], parameters: [], models: [] });
 
 const MOST_LEVELS = 5;

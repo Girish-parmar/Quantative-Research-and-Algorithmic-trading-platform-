@@ -15,6 +15,8 @@ export type ScreenEntry = {
 /** Every screen, in the order of the menu. Each one is loaded when it is opened. */
 export const SCREENS: readonly ScreenEntry[] = [
   { path: "/", title: "Start", group: "Trading", needs: "view", part: lazy(() => import("./Start")) },
+  { path: "/scanner", title: "Scanner", group: "Research", needs: "view", part: lazy(() => import("../features/scanner/ScannerScreen")) },
+  { path: "/analytics", title: "Analytics", group: "Research", needs: "view", part: lazy(() => import("../features/analytics/AnalyticsScreen")) },
   { path: "/strategies", title: "Strategies", group: "Building", needs: "view", part: lazy(() => import("../features/strategies/StrategiesScreen")) },
   { path: "/strategies/new", title: "New strategy", group: "Building", needs: "view", hidden: true, part: lazy(() => import("../features/strategies/NewStrategy")) },
   { path: "/strategies/:id", title: "Strategy", group: "Building", needs: "view", hidden: true, part: lazy(() => import("../features/strategies/StrategyScreen")) },

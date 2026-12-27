@@ -2232,6 +2232,66 @@
     }
    }
   },
+  "/api/v1/analytics/volatility/{instrument_id}/history": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "History",
+    "description": "Implied volatility for 30 days, on every finished trading day.",
+    "operationId": "history_api_v1_analytics_volatility__instrument_id__history_get",
+    "parameters": [
+     {
+      "name": "instrument_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Instrument Id"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 1000,
+       "minimum": 1,
+       "default": 365,
+       "title": "Days"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/quantdesk__volatility__api__DayView"
+         },
+         "title": "Response History Api V1 Analytics Volatility  Instrument Id  History Get"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/analytics/volatility/{instrument_id}": {
    "get": {
     "tags": [
@@ -2334,6 +2394,66 @@
        "application/json": {
         "schema": {
          "$ref": "#/components/schemas/quantdesk__options_analytics__api__SavedView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/v1/analytics/options/{instrument_id}/history": {
+   "get": {
+    "tags": [
+     "analytics"
+    ],
+    "summary": "History",
+    "description": "The put-call ratios of every finished trading day.",
+    "operationId": "history_api_v1_analytics_options__instrument_id__history_get",
+    "parameters": [
+     {
+      "name": "instrument_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Instrument Id"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 1000,
+       "minimum": 1,
+       "default": 365,
+       "title": "Days"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/quantdesk__options_analytics__api__DayView"
+         },
+         "title": "Response History Api V1 Analytics Options  Instrument Id  History Get"
         }
        }
       }
@@ -14810,6 +14930,82 @@
     ],
     "title": "Method"
    },
+   "quantdesk__options_analytics__api__DayView": {
+    "properties": {
+     "day": {
+      "type": "string",
+      "format": "date",
+      "title": "Day"
+     },
+     "ratio_interest": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ratio Interest"
+     },
+     "ratio_volume": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ratio Volume"
+     },
+     "ratio_modified": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ratio Modified"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "available_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Available At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "day",
+     "ratio_interest",
+     "ratio_volume",
+     "ratio_modified",
+     "source",
+     "available_at"
+    ],
+    "title": "DayView",
+    "description": "One trading day. A ratio that could not be made is empty, never zero."
+   },
    "quantdesk__options_analytics__api__SavedView": {
     "properties": {
      "day": {
@@ -15631,6 +15827,58 @@
      "verdict"
     ],
     "title": "ReportView"
+   },
+   "quantdesk__volatility__api__DayView": {
+    "properties": {
+     "day": {
+      "type": "string",
+      "format": "date",
+      "title": "Day"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "available_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Available At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "day",
+     "value",
+     "source",
+     "available_at"
+    ],
+    "title": "DayView",
+    "description": "One trading day. Nothing means that there was no usable price of an option."
    },
    "quantdesk__volatility__api__ReportView": {
     "properties": {
