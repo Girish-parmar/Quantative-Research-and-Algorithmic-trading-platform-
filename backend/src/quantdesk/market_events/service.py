@@ -112,6 +112,19 @@ class MarketEventService:
                 return EarningsDate("known", event.starts_at)
         return EarningsDate("unknown")
 
+    async def earnings_over_time(
+        self, instrument_id: UUID, moments: Sequence[datetime]
+    ) -> list[EarningsDate]:
+        """The same answers as `next_earnings` at each moment, with one question to the database."""
+        if not moments:
+            return []
+        item = await self._instruments.get(instrument_id, moments[-1])
+        if item.kind is not Kind.SHARE:
+            return [EarningsDate("none")] * len(moments)
+        async with self._database.transaction() as session:
+            versions = await EventRepository(session).versions(item.id, EventKind.EARNINGS, max(moments))
+        return [_next_known(versions, moment) for moment in moments]
+
     async def _with_underlying(self, instrument_id: UUID, as_of: datetime) -> list[UUID]:
         item = await self._instruments.get(instrument_id, as_of)
         return [item.id, *([item.underlying_id] if item.underlying_id else [])]
@@ -133,3 +146,14 @@ class MarketEventService:
                 )
         except IntegrityError as error:
             raise EventError("The instrument is unknown, or the event was just changed.") from error
+
+
+def _next_known(versions: Sequence[MarketEvent], moment: datetime) -> EarningsDate:
+    """`versions` go from old to new, so the last one that was known then counts."""
+    known = {event.key: event for event in versions if event.available_at <= moment}
+    ahead = [
+        event.starts_at
+        for event in known.values()
+        if not event.cancelled and moment <= event.starts_at <= moment + _LOOK_AHEAD
+    ]
+    return EarningsDate("known", min(ahead)) if ahead else EarningsDate("unknown")

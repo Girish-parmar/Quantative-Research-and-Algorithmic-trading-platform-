@@ -129,3 +129,30 @@ async def test_events_through_the_web(container: Container) -> None:
             ("2026-12-24", "2026-12-24T18:00:00Z"),
             ("2026-12-28", "2026-12-28T21:00:00Z"),
         ]
+
+
+async def test_earnings_over_time_give_the_same_answers_one_by_one(container: Container) -> None:
+    share, fund = await add_share(container), await add_share(container, "FUND", "etf")
+    now = container.clock.now()
+    events, days = container.market_events, [now - timedelta(days=number) for number in range(90, -1, -1)]
+    first = await events.record(
+        NewEvent(EventKind.EARNINGS, share, now - timedelta(days=30), None, days[10], "sample", "Q1"),
+        by=uuid4(),
+    )
+    await events.revise(
+        first.key, by=uuid4(), available_at=days[30], source="sample", starts_at=now - timedelta(days=20)
+    )
+    await events.record(
+        NewEvent(EventKind.EARNINGS, share, now + timedelta(days=3), None, days[40], "sample", "Q2"),
+        by=uuid4(),
+    )
+    last = await events.record(
+        NewEvent(EventKind.EARNINGS, share, now - timedelta(days=25), None, days[50], "sample", "wrong"),
+        by=uuid4(),
+    )
+    await events.revise(last.key, by=uuid4(), available_at=days[60], source="sample", cancelled=True)
+    for item in (share, fund):
+        together = await events.earnings_over_time(item, days)
+        assert together == [await events.next_earnings(item, as_of=day) for day in days]
+    assert len({answer.at for answer in await events.earnings_over_time(share, days)}) == 5
+    assert await events.earnings_over_time(share, []) == []

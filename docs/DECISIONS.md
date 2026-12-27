@@ -83,6 +83,9 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-075 | 2026-12-27 | T041 | A value from one trading day before the last finished one is shown as delayed. An older one gives no value *(my choice)*. | Missing or old input must give no signal. |
 | D-076 | 2026-12-27 | T041 | With raw prices, days up to the newest split are left out. A fall in implied volatility gives no signal if no earnings date of the last 100 days is known *(my choice)*. | Prices before and after a split cannot be compared, and an unknown earnings date is not the same as none. |
 | D-077 | 2026-12-27 | T041 | Option quotes are sent in through the app's own route for now. | Reading them from Alpaca belongs to the broker connection (T064). |
+| D-078 | 2026-12-27 | T042 | Raw prices are cut at each split, and averages begin again after it. | Prices before and after a split cannot be compared, and this way cut data and the full run agree. |
+| D-079 | 2026-12-27 | T042 | The feature pipeline learns only limits (0.5% at each end), averages and spreads *(my choice)*. Missing values stay missing. | More steps can be added when a model needs them (T080). |
+| D-080 | 2026-12-27 | T042 | The leak finder builds the table again at 20 earlier moments. It also warns when a feature follows the next price change with a rank correlation above 0.5 *(my choice)*. | The first check finds values that change later. The second finds data that already held the answer when it arrived. Neither is a proof. |
 
 ## Library licences
 

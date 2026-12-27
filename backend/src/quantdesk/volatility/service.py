@@ -125,6 +125,13 @@ class VolatilityService:
         async with self._database.transaction() as session:
             return await VolatilityRepository(session).levels(underlying_id, first, last, as_of)
 
+    async def versions(
+        self, underlying_id: UUID, first: date, last: date, *, as_of: datetime
+    ) -> list[tuple[date, Level]]:
+        """Also the values that were corrected later, to know what was seen at each moment."""
+        async with self._database.transaction() as session:
+            return await VolatilityRepository(session).versions(underlying_id, first, last, as_of)
+
     def _trading_day(self, day: QuoteDay) -> date:
         found = day.quoted_at.astimezone(_NEW_YORK).date()
         session = self._calendar.session(found)

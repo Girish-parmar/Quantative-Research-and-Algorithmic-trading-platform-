@@ -72,6 +72,16 @@ class EventRepository:
         row = await self._session.scalar(newest.limit(1))
         return _to_event(row) if row else None
 
+    async def versions(self, instrument_id: UUID, kind: EventKind, until: datetime) -> list[MarketEvent]:
+        """Every version that was known by then, from old to new."""
+        query = select(MarketEventRow).where(
+            MarketEventRow.instrument_id == instrument_id,
+            MarketEventRow.kind == kind,
+            MarketEventRow.available_at <= until,
+        )
+        rows = await self._session.scalars(query.order_by(MarketEventRow.key, MarketEventRow.version))
+        return [_to_event(row) for row in rows]
+
     async def known(
         self, instrument_ids: Sequence[UUID | None], start: datetime, end: datetime, as_of: datetime
     ) -> list[MarketEvent]:

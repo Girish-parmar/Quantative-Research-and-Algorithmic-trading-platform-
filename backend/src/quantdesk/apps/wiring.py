@@ -23,6 +23,7 @@ from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.costs.service import CostService
+from quantdesk.features.service import FeatureService
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
 from quantdesk.history.service import Downloads, HistoryService
@@ -81,6 +82,7 @@ class Container:
     parameters: ParameterService
     indicators: IndicatorService
     volatility: VolatilityService
+    features: FeatureService
     notifications: NotificationService
     operations: OperationsService
 
@@ -192,6 +194,10 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     store = HistoryStore(settings.history.directory)
     history = HistoryService(database, clock, instruments, calendar, store)
     market_events = MarketEventService(database, clock, instruments)
+    volatility = VolatilityService(
+        database, clock, calendar, instruments, history, KnownEvents(market_events, instruments)
+    )
+    indicators = IndicatorService(database, clock, Sandbox())
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
     alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
@@ -221,10 +227,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         price_source=None,
         http=http,
         parameters=ParameterService(database, clock),
-        volatility=VolatilityService(
-            database, clock, calendar, instruments, history, KnownEvents(market_events, instruments)
-        ),
-        indicators=IndicatorService(database, clock, Sandbox()),
+        volatility=volatility,
+        indicators=indicators,
+        features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
     )

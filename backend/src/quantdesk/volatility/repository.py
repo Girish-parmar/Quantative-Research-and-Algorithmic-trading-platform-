@@ -98,6 +98,17 @@ class VolatilityRepository:
         rows = await self._session.scalars(query)
         return {row.day: Level(row.implied_volatility, row.available_at, row.source) for row in rows}
 
+    async def versions(
+        self, underlying_id: UUID, first: date, last: date, as_of: datetime
+    ) -> list[tuple[date, Level]]:
+        query = select(OptionDayRow).where(
+            OptionDayRow.underlying_id == underlying_id,
+            OptionDayRow.day.between(first, last),
+            OptionDayRow.available_at <= as_of,
+        )
+        rows = await self._session.scalars(query)
+        return [(row.day, Level(row.implied_volatility, row.available_at, row.source)) for row in rows]
+
 
 def _to_day(row: OptionDayRow, quotes: Iterable[OptionQuoteRow]) -> DayVolatility:
     contracts = tuple(ContractVolatility(*(getattr(q, name) for name in _CONTRACT_FIELDS)) for q in quotes)
