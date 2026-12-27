@@ -82,6 +82,8 @@ export async function post(caller: APIRequestContext, path: string, data: unknow
 export async function join_(caller: APIRequestContext, name: string, token: string): Promise<string> {
   const started = await post(caller, "auth/invitation/start", { token });
   const secret = started.code_secret ?? "";
+  const left = 30_000 - (Date.now() % 30_000);
+  if (left < 5_000) await new Promise((done) => { setTimeout(done, left); }); // else the first code can be too old on arrival
   await post(caller, "auth/invitation/finish", { token, password: PASSWORD, code: phoneCode(secret, -1) });
   await post(caller, "auth/login", { name, password: PASSWORD, code: phoneCode(secret) });
   return secret;

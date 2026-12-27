@@ -4,11 +4,13 @@ from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
 from itertools import groupby, pairwise
+from zoneinfo import ZoneInfo
 
 from quantdesk.core.domain import Timeframe, TradingCalendar
 from quantdesk.history.models import Finding, RawBar, Severity
 from quantdesk.instruments.models import Kind
 
+_NEW_YORK = ZoneInfo("America/New_York")
 DECIMALS = 6
 """The store keeps this many decimals. More would be cut off, so they are refused."""
 
@@ -33,7 +35,8 @@ class _Findings:
         found = []
         for (check, severity), places in self._places.items():
             first = min(places)
-            detail = f"{self._texts[check]} First at {first.isoformat()}."
+            at = first.astimezone(_NEW_YORK)
+            detail = f"{self._texts[check]} First at {at:%Y-%m-%d %H:%M} in New York."
             found.append(Finding(check, severity, len(places), first, detail))
         return found
 

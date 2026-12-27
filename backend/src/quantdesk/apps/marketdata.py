@@ -17,8 +17,9 @@ def marketdata_jobs(container: Container) -> list[Job]:
 
 
 async def live_prices(container: Container) -> None:
-    """Prices come from the connected paper account. Until there is one, this waits."""
-    if await container.price_login.account() is not None:
+    """Made-up prices need no account. The others wait until a paper account is connected."""
+    login = container.price_login
+    if login is None or await login.account() is not None:
         await container.livedata.run(container.price_source)
 
 

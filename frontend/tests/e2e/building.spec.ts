@@ -103,6 +103,28 @@ async function simple(page: Page): Promise<void> {
   await compare(group(group(page, "Exit conditions"), "Condition 1"), "Days held", "is at least", 5);
 }
 
+test("a place in the past year goes from 0 to 1, and a benchmark is a symbol", async ({ page }) => {
+  await general(page, fresh("Measures"));
+  const entry = group(page, "Entry conditions");
+  await compare(group(entry, "Condition 1"), "Implied volatility", "is above", 0.2);
+  await expect(entry.getByText("20% is written as 0.2.")).toBeVisible();
+  await group(entry, "Condition 1").getByLabel("Which number").selectOption({ label: "its place in the past year" });
+  await expect(entry.getByText("From 0 to 1. Above 80% of the past year is 0.8.")).toBeVisible();
+  await entry.getByRole("button", { name: "Add a condition" }).click();
+  const second = group(entry, "Condition 2");
+  await compare(second, "Rotation against a benchmark", "is above", 0);
+  await second.getByLabel("Benchmark").fill("calm");
+  await second.getByLabel("Benchmark").blur();
+  await expect(second.getByLabel("Benchmark")).toHaveValue("CALM");
+  await compare(group(group(page, "Exit conditions"), "Condition 1"), "Days held", "is at least", 5);
+  const id = await save(page);
+  const [place, rotation] = ((await documentOf(page, id)) as { sets: { entry: { all: { left: Record<string, string> }[] } }[] }).sets[0]?.entry.all ?? [];
+  expect(place?.left["field"]).toBe("percentile");
+  expect(rotation?.left["benchmark"]).toMatch(/^[0-9a-f-]{36}$/);
+  await page.reload();
+  await expect(page.getByLabel("Benchmark")).toHaveValue("CALM");
+});
+
 test("options with several legs can be described", async ({ page }) => {
   await general(page, fresh("Spread"));
   await simple(page);
@@ -154,6 +176,15 @@ test.describe("mistakes", () => {
     await expect(page.getByRole("heading", { name: "Strategies" })).toBeVisible();
     await expect(page.getByText("Loading")).toHaveCount(0);
     await expect(page.getByText(name)).toHaveCount(0);
+  });
+
+  test("an unknown benchmark is named", async ({ page }) => {
+    await general(page, fresh("Nowhere"));
+    const condition = group(group(page, "Entry conditions"), "Condition 1");
+    await compare(condition, "Rotation against a benchmark", "is above", 0);
+    await condition.getByLabel("Benchmark").fill("nope");
+    await condition.getByLabel("Benchmark").blur();
+    await expect(condition.getByRole("alert")).toContainText("Not known: NOPE.");
   });
 
   test("a value outside of its range is said beside the field and is not saved", async ({ page }) => {

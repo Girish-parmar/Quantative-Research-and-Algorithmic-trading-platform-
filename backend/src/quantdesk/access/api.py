@@ -61,6 +61,8 @@ class InvitationStart(BaseModel):
 
 class SessionView(BaseModel):
     mode: Mode
+    prices: str
+    """Where live prices come from. `sample` means that they are made up."""
     person: Me | None
 
 
@@ -77,7 +79,7 @@ def _principal(request: Request) -> Principal:
     return cast(Principal, request.state.principal)
 
 
-def access_router(access: AccessService, audit: AuditTrail, mode: Mode) -> APIRouter:
+def access_router(access: AccessService, audit: AuditTrail, mode: Mode, prices: str) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["access"])
 
     @router.post("/auth/login")
@@ -124,7 +126,9 @@ def access_router(access: AccessService, audit: AuditTrail, mode: Mode) -> APIRo
         """For the first page. Nobody signed in is a normal answer here."""
         person = request.state.principal
         return SessionView(
-            mode=mode, person=Me.model_validate(person, from_attributes=True) if person else None
+            mode=mode,
+            prices=prices,
+            person=Me.model_validate(person, from_attributes=True) if person else None,
         )
 
     @router.get("/audit")

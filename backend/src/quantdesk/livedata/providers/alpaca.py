@@ -26,6 +26,7 @@ from quantdesk.core.clock import Clock
 from quantdesk.core.domain import Quote
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.retry import RateLimit
+from quantdesk.instruments.errors import InstrumentNotFoundError
 from quantdesk.instruments.models import Instrument, Kind
 from quantdesk.livedata.models import Beat, PriceEvent, Trade
 
@@ -107,9 +108,13 @@ class AlpacaPrices:
         options: dict[str, UUID] = {}
         for instrument_id in instrument_ids:
             kind = (await self._items.get(instrument_id)).kind
-            if kind is not Kind.FUTURE:  # Alpaca has none
-                chosen = options if kind is Kind.OPTION else shares
+            if kind is Kind.FUTURE:  # Alpaca has none
+                continue
+            chosen = options if kind is Kind.OPTION else shares
+            try:
                 chosen[await self._items.symbol(instrument_id)] = instrument_id
+            except InstrumentNotFoundError:
+                continue  # Alpaca does not know it, for example a made-up one. The others still get prices.
         source = self._shares(shares) if shares else self._nothing()
         ask_at = self._clock.now()
         try:

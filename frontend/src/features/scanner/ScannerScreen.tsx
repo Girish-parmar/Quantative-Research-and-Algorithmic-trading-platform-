@@ -10,7 +10,7 @@ import { Button, Loading, Note, Panel, ProblemNote, Screen, TextField, useAction
 import { useData } from "../../shared/useData";
 import { useDisplay } from "../../shared/useDisplay";
 import { instrumentsOf, symbolsIn, useSymbols } from "../../shared/useSymbols";
-import { useMay } from "../auth/session";
+import { useMay, usePrices } from "../auth/session";
 import { ConditionEditor, OperandEditor, PaletteContext } from "../strategies/ConditionEditor";
 import { type Condition, newCondition, type Operand } from "../strategies/document";
 import { usePalette } from "../strategies/blocks";
@@ -106,7 +106,8 @@ function ScanEditor({ start, saved }: { start: Scan | null; saved: (scan: Scan) 
   const [condition, setCondition] = useState<Condition>(() => (start ? (start.condition as Condition) : newCondition()));
   const [rank, setRank] = useState<Operand | undefined>(() => (start?.rank_by === null || !start ? undefined : (start.rank_by as Operand)));
   const [highest, setHighest] = useState(start?.highest_first ?? true);
-  const [data, setData] = useState({ timeframe: start?.timeframe ?? "1d", source: start?.source ?? "alpaca", prices: start?.prices ?? "split" });
+  const usual = usePrices();
+  const [data, setData] = useState({ timeframe: start?.timeframe ?? "1d", source: start?.source ?? usual.source, prices: start?.prices ?? usual.prices });
   const save = useAction(async () => {
     const instrument_ids = typed === null && start ? start.instrument_ids : await instrumentsOf(symbolsIn(symbols));
     const body = { name, condition, rank_by: (rank ?? null) as Schemas["ScanBody"]["rank_by"], highest_first: highest, instrument_ids, definitions: [], values: {}, ...data } as Schemas["ScanBody"];
@@ -120,9 +121,9 @@ function ScanEditor({ start, saved }: { start: Scan | null; saved: (scan: Scan) 
         <PaletteContext value={palette}>
           <div className="row">
             <TextField label="Name of the scan" hint="The same name makes a new version." value={name} onChange={setName} maxLength={100} />
-            <TextField label="Symbols" hint="Separate them with commas, such as SPY, QQQ." value={symbols} onChange={setTyped} autoComplete="off" />
+            <TextField label="Symbols" hint={`Separate them with commas, such as ${usual.symbols}.`} value={symbols} onChange={setTyped} autoComplete="off" />
             <Select label="Bars" value={data.timeframe} choices={TIMEFRAMES} onChange={(timeframe) => { setData({ ...data, timeframe: timeframe as Scan["timeframe"] }); }} />
-            <TextField label="Source of the prices" hint="Such as alpaca, ibkr or file." value={data.source} onChange={(source) => { setData({ ...data, source }); }} />
+            <TextField label="Source of the prices" hint="Such as sample, alpaca, ibkr or file." value={data.source} onChange={(source) => { setData({ ...data, source }); }} />
             <Select label="Adjusted for" value={data.prices} choices={ADJUSTED} onChange={(prices) => { setData({ ...data, prices }); }} />
           </div>
           <ConditionEditor label="Find symbols where" value={condition} onChange={setCondition} />

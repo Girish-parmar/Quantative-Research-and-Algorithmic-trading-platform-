@@ -16,6 +16,7 @@ import { Agreement } from "../portfolio/TotalsPanel";
 import { ValueChart } from "../portfolio/ValueChart";
 import { useVersionNames } from "../portfolio/versions";
 import { valuesText } from "../research/parts";
+import { FirstSteps } from "./FirstSteps";
 
 type Deployment = Schemas["DeploymentView"];
 type Wanted = Schemas["StageBody"]["stage"];
@@ -24,6 +25,7 @@ const STAGES: Record<Deployment["stage"], string> = { running: "Running", paused
 export default function DashboardScreen() {
   return (
     <Screen title="Dashboard" about="What happens now on one account.">
+      <FirstSteps />
       <WithAccount>{(account) => <Now key={account.id} id={account.id} />}</WithAccount>
       <Alerts />
     </Screen>

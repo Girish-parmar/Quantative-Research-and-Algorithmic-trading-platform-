@@ -9,7 +9,7 @@ import { useData } from "../../shared/useData";
 import { useDisplay } from "../../shared/useDisplay";
 import { useKey } from "../../shared/useKey";
 import { instrumentsOf, symbolsIn } from "../../shared/useSymbols";
-import { useMay } from "../auth/session";
+import { useMay, usePrices } from "../auth/session";
 import { Notes, Origin, plain, range, Result, share } from "./parts";
 
 type Plan = Schemas["PlanView"];
@@ -63,7 +63,8 @@ const day = (back: number) => new Date(Date.now() - back * DAY).toISOString().sl
 
 function NewPlan() {
   const [symbols, setSymbols] = useState("");
-  const [data, setData] = useState({ start: day(730), end: day(1), source: "alpaca" });
+  const { source } = usePrices();
+  const [data, setData] = useState({ start: day(730), end: day(1), source });
   const [total, setTotal] = useState<number | null>(null);
   const [rate, setRate] = useState<number | null>(0.0005);
   const key = useKey();

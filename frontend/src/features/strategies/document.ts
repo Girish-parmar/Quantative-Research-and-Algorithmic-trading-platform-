@@ -36,10 +36,22 @@ export const newCondition = (): Condition => ({ all: [newComparison()] });
 export const newSet = (id: string): RuleSet => ({
   id, entry: newCondition(), legs: [{ kind: "share", side: "buy" }], sizing: { method: "share_of_equity", share: 0.02 }, stop_loss_pct: 0.05, adjustments: [], exit: newCondition(),
 });
-export const newDocument = (): Doc => ({
-  schema_version: 1, name: "", universe: [], timeframe: "1d", data: { source: "alpaca", prices: "split" }, parameters: {}, sets: [newSet("main")], events: [],
+/** Takes only these two: the server refuses a strategy with anything more in it. */
+export const newDocument = ({ source, prices }: { source: string; prices: "raw" | "split" }): Doc => ({
+  schema_version: 1, name: "", universe: [], timeframe: "1d", data: { source, prices }, parameters: {}, sets: [newSet("main")], events: [],
   execution: { method: "limit", max_revisions: 0, seconds_between: 5, final_action: "cancel" }, limits: { max_entries_per_day: 1, on_order_error: "pause" },
 });
+
+/** Only for the made-up market. It passes the checks there, because DEMO5 has a pattern that was planted on purpose. */
+export function exampleDocument(): Doc {
+  const average = { indicator: "sma", period: "$days" };
+  const rule = (op: string): Condition => ({ all: [{ left: { price: "close" }, op, right: average }] });
+  const empty = newDocument({ source: "sample", prices: "split" });
+  return {
+    ...empty, name: "Example", universe: ["DEMO5"], parameters: { days: { type: "int", default: 4, min: 3, max: 8, step: 1 } },
+    sets: [{ ...newSet("main"), entry: rule(">"), exit: rule("<"), stop_loss_pct: null }],
+  };
+}
 
 export const isGroup = (item: Condition): item is { all: Condition[] } | { any: Condition[] } => "all" in item || "any" in item;
 export const groupOf = (item: { all: Condition[] } | { any: Condition[] }): { how: "all" | "any"; parts: Condition[] } =>

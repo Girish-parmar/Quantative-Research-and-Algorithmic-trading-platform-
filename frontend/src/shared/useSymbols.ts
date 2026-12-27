@@ -26,7 +26,7 @@ export async function instrumentsOf(symbols: readonly string[]): Promise<string[
       unknown.push(symbol);
     }
   }));
-  if (unknown.length > 0) throw new Problem("UNKNOWN_SYMBOL", `Not known: ${unknown.sort().join(", ")}.`, "Check the spelling. Symbols are added by data downloads.");
+  if (unknown.length > 0) throw new Problem("UNKNOWN_SYMBOL", `Not known: ${unknown.sort().join(", ")}.`, "Check the spelling. New symbols are added on the screen Data.");
   return ids;
 }
 

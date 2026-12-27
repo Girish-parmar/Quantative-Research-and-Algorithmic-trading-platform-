@@ -170,7 +170,14 @@ def create_app(container: Container) -> FastAPI:
                 await socket.send_text(message)
         raise SystemProblem("There are no live updates now.", code=ErrorCode.SYSTEM_UNAVAILABLE)
 
-    app.include_router(access_router(container.access, container.audit, container.settings.trading.mode))
+    app.include_router(
+        access_router(
+            container.access,
+            container.audit,
+            container.settings.trading.mode,
+            container.settings.live_prices.source,
+        )
+    )
     app.include_router(settings_router(container.user_settings))
     app.include_router(users_router(container.users))
     app.include_router(instruments_router(container.instruments, container.clock))

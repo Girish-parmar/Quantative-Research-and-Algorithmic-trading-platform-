@@ -9,7 +9,7 @@ import { useData } from "../../shared/useData";
 import { useDisplay } from "../../shared/useDisplay";
 import { useKey } from "../../shared/useKey";
 import { instrumentsOf, symbolsIn, useSymbols } from "../../shared/useSymbols";
-import { useMay } from "../auth/session";
+import { useMay, usePrices } from "../auth/session";
 import { words } from "../strategies/blocks";
 import { type Method, METHODS } from "./methods";
 import { isOpen, JOBS } from "./parts";
@@ -75,7 +75,8 @@ const nameOf = (item: Feature) => [item.kind === "indicator" ? item.indicator : 
 function Learn() {
   const indicators = useData(["building", "indicators"], () => ok(api.GET("/api/v1/indicators")));
   const [symbols, setSymbols] = useState("");
-  const [data, setData] = useState({ start: day(366 + 730), end: day(366), source: "alpaca" });
+  const { source } = usePrices();
+  const [data, setData] = useState({ start: day(366 + 730), end: day(366), source });
   const [features, setFeatures] = useState(START);
   const [methods, setMethods] = useState<readonly Method[]>(["logistic", "forest", "boosting"]);
   const [bars, setBars] = useState<number | null>(5);

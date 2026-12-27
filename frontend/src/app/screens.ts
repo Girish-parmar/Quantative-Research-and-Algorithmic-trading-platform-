@@ -34,4 +34,9 @@ export const SCREENS: readonly ScreenEntry[] = [
   { path: "/strategies/:id", title: "Strategy", group: "Building", needs: "view", hidden: true, part: lazy(() => import("../features/strategies/StrategyScreen")) },
   { path: "/parameters", title: "Parameters", group: "Building", needs: "view", part: lazy(() => import("../features/parameters/ParametersScreen")) },
   { path: "/indicators", title: "Indicators", group: "Building", needs: "view", part: lazy(() => import("../features/indicators/IndicatorsScreen")) },
+  { path: "/data", title: "Data", group: "System", needs: "view", part: lazy(() => import("../features/data/DataScreen")) },
+  { path: "/brokers", title: "Brokers", group: "System", needs: "view", part: lazy(() => import("../features/brokers/BrokersScreen")) },
+  { path: "/notifications", title: "Notifications", group: "System", needs: "view", part: lazy(() => import("../features/notifications/NotificationsScreen")) },
+  { path: "/operations", title: "Operations", group: "System", needs: "manage_system", part: lazy(() => import("../features/operations/OperationsScreen")) },
+  { path: "/settings", title: "Settings", group: "System", needs: "view", part: lazy(() => import("../features/settings/SettingsScreen")) },
 ];

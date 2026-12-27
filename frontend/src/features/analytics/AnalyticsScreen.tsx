@@ -11,6 +11,7 @@ import { go, useSearch } from "../../shared/router";
 import { Table } from "../../shared/Table";
 import { Button, Note, Panel, Screen, TextField } from "../../shared/ui";
 import { useData } from "../../shared/useData";
+import { usePrices } from "../auth/session";
 import { words } from "../strategies/blocks";
 import { aboutOf, MeasureTable } from "./MeasureTable";
 import { TrailChart } from "./TrailChart";
@@ -21,7 +22,8 @@ type Ask = { instrument_id: string; query: { source: string; adjustment: Schemas
 export default function AnalyticsScreen() {
   const search = useSearch();
   const read = (name: string, usual: string) => search.get(name) ?? usual;
-  const chosen: Chosen = { symbol: read("symbol", ""), source: read("source", "alpaca"), prices: read("prices", "split"), benchmark: read("benchmark", "") };
+  const usual = usePrices();
+  const chosen: Chosen = { symbol: read("symbol", ""), source: read("source", usual.source), prices: read("prices", usual.prices), benchmark: read("benchmark", "") };
   return (
     <Screen title="Analytics" about="Readings of one symbol. They are for research. None of them says what a price will do.">
       <Choose key={search.toString()} start={chosen} />
@@ -32,15 +34,16 @@ export default function AnalyticsScreen() {
 
 function Choose({ start }: { start: Chosen }) {
   const [wish, setWish] = useState(start);
+  const { symbols } = usePrices();
   const put = (part: Partial<Chosen>) => { setWish({ ...wish, ...part }); };
   const show = () => { go(`/analytics?${new URLSearchParams({ ...wish, symbol: wish.symbol.trim().toUpperCase(), benchmark: wish.benchmark.trim().toUpperCase() }).toString()}`); };
   return (
     <Panel>
       <form className="row" onSubmit={(event) => { event.preventDefault(); show(); }}>
-        <TextField label="Symbol" value={wish.symbol} onChange={(symbol) => { put({ symbol }); }} autoComplete="off" />
-        <TextField label="Source of the prices" hint="Such as alpaca, ibkr or file." value={wish.source} onChange={(source) => { put({ source }); }} />
+        <TextField label="Symbol" hint={`Such as ${symbols.split(", ")[0] ?? ""}.`} value={wish.symbol} onChange={(symbol) => { put({ symbol }); }} autoComplete="off" />
+        <TextField label="Source of the prices" hint="Such as sample, alpaca, ibkr or file." value={wish.source} onChange={(source) => { put({ source }); }} />
         <Select label="Adjusted for" value={wish.prices} choices={ADJUSTED} onChange={(prices) => { put({ prices }); }} />
-        <TextField label="Benchmark" hint="For the rotation, such as SPY." value={wish.benchmark} onChange={(benchmark) => { put({ benchmark }); }} autoComplete="off" />
+        <TextField label="Benchmark" hint={`For the rotation, such as ${symbols.split(", ")[1] ?? ""}.`} value={wish.benchmark} onChange={(benchmark) => { put({ benchmark }); }} autoComplete="off" />
         <Button type="submit" look="main" disabled={wish.symbol.trim() === ""}>Show the readings</Button>
       </form>
     </Panel>
@@ -83,7 +86,7 @@ function Volatility({ ask }: { ask: Ask }) {
           <MeasureTable caption="Volatility readings" rows={[
             { measure: found.implied, percent: true }, { measure: found.change, percent: true }, { measure: found.historical, percent: true }, { measure: found.forecast, percent: true }, { measure: found.risk_premium, percent: true },
           ]} />
-          <p>{found.place ? `Implied volatility was lower on ${number(found.place.percentile, 0)}% of the last ${String(found.place.count)} days. Lowest ${percent(found.place.lowest)}, median ${percent(found.place.median)}, highest ${percent(found.place.highest)}.` : "Its place in the past year is missing. At least 126 past values are needed."}</p>
+          <p>{found.place ? `Implied volatility was lower on ${percent(found.place.percentile, 0)} of the last ${String(found.place.count)} days. Lowest ${percent(found.place.lowest)}, median ${percent(found.place.median)}, highest ${percent(found.place.highest)}.` : "Its place in the past year is missing. At least 126 past values are needed."}</p>
           {found.forecast_tests > 0 ? (
             <Table caption="Errors of the forecasts" showCaption rows={Object.entries(found.forecast_errors)} id={([name]) => name} empty=""
               columns={[{ head: "Forecast", cell: ([name]) => words(name) }, { head: `Average error on ${String(found.forecast_tests)} unseen periods (lower is better)`, right: true, cell: ([, error]) => number(error, 4) }]} />

@@ -152,3 +152,8 @@ dialog.wide > * + * { margin-block-start: 0.8rem; }
 /* Not red, so that it never melts into the bar of live trading. */
 .raised { background: #ffd34d; color: #14201a; border-block-end: 3px solid #14201a; padding: 0.6rem clamp(0.8rem, 2.4vw, 2.2rem); }
 .raised a { color: inherit; }
+
+.made-up { border-block-end: 2px dashed currentColor; padding: 0.35rem clamp(0.8rem, 2.4vw, 2.2rem); font-size: 0.9rem; }
+.setting { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 1rem; padding-block: 0.8rem; border-block-end: 1px solid var(--rule); }
+.setting > .small, .setting > details { flex-basis: 100%; }
+.token { font-size: 1.05rem; overflow-wrap: anywhere; user-select: all; }

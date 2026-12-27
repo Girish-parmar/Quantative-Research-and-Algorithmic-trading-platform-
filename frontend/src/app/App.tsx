@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
-import { PersonContext, type Session, useSession } from "../features/auth/session";
+import { PersonContext, PricesContext, type Session, useSession } from "../features/auth/session";
 import { SignIn } from "../features/auth/SignIn";
 import type { LiveUpdates } from "../shared/live";
 import { Loading, ProblemNote } from "../shared/ui";
@@ -31,8 +31,10 @@ export function App({ live }: { live: LiveUpdates }) {
   if (!person) return <Sheet mode={session.data.mode}><SignIn ended={ended} /></Sheet>;
   return (
     <PersonContext value={person}>
-      <Shell mode={session.data.mode} live={live}><CurrentScreen /></Shell>
-      <ConfirmCode />
+      <PricesContext value={session.data.prices}>
+        <Shell mode={session.data.mode} live={live}><CurrentScreen /></Shell>
+        <ConfirmCode />
+      </PricesContext>
     </PersonContext>
   );
 }

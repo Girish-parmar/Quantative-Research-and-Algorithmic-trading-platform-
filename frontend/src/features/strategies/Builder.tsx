@@ -6,6 +6,7 @@ import { ADJUSTED, TIMEFRAMES } from "../../shared/PriceChoice";
 import { omit } from "../../shared/omit";
 import { useUnsaved } from "../../shared/router";
 import { Button, Note, Panel, ProblemNote, TextField, useAction } from "../../shared/ui";
+import { usePrices } from "../auth/session";
 import { ParametersEditor } from "../parameters/ParametersEditor";
 import { usePalette } from "./blocks";
 import { ConditionEditor, PaletteContext } from "./ConditionEditor";
@@ -26,7 +27,7 @@ function placed(error: unknown): { place: string; text: string }[] {
   });
 }
 
-export function Builder({ start, mayChange, saved }: { start: Doc; mayChange: boolean; saved: (version: Version) => void }) {
+export function Builder({ start, isNew = false, mayChange, saved }: { start: Doc; isNew?: boolean; mayChange: boolean; saved: (version: Version) => void }) {
   const [doc, setDoc] = useState(start);
   const changed = JSON.stringify(doc) !== JSON.stringify(start);
   useUnsaved(changed);
@@ -59,7 +60,7 @@ export function Builder({ start, mayChange, saved }: { start: Doc; mayChange: bo
               <TextField label="Name of the strategy" value={doc.name} onChange={(name) => { change({ name }); }} maxLength={100} />
               <SymbolsField value={doc.universe} onChange={(universe) => { change({ universe }); }} />
               <Select label="Bars" value={doc.timeframe} choices={TIMEFRAMES} onChange={(timeframe) => { change({ timeframe }); }} />
-              <TextField label="Source of the prices" hint="Such as alpaca, ibkr or file." value={doc.data?.source ?? "alpaca"} onChange={(source) => { change({ data: { prices: "raw", ...doc.data, source } }); }} />
+              <TextField label="Source of the prices" hint="Such as sample, alpaca, ibkr or file." value={doc.data?.source ?? "alpaca"} onChange={(source) => { change({ data: { prices: "raw", ...doc.data, source } }); }} />
               <Select label="Adjusted for" value={doc.data?.prices ?? "raw"} choices={ADJUSTED} onChange={(prices) => { change({ data: { source: "alpaca", ...doc.data, prices } }); }} />
             </div>
           </Panel>
@@ -97,7 +98,7 @@ export function Builder({ start, mayChange, saved }: { start: Doc; mayChange: bo
             <div className="actions">
               <Button look="main" busy={save.busy} onClick={() => { check.clear(); void save.run(); }}>Save as a new version</Button>
               <Button busy={check.busy} onClick={() => { save.clear(); setFine(false); void check.run(); }}>Only check it</Button>
-              <span className="small">{changed ? "There are changes that are not saved." : "Nothing changed since it was saved."}</span>
+              <span className="small">{changed ? "There are changes that are not saved." : isNew ? "Nothing is saved yet." : "Nothing changed since it was saved."}</span>
             </div>
           </div>
         ) : null}
@@ -109,7 +110,7 @@ export function Builder({ start, mayChange, saved }: { start: Doc; mayChange: bo
 function SymbolsField({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const [text, setText] = useState(value.join(", "));
   return (
-    <TextField label="Symbols" hint="Separate them with commas, such as SPY, QQQ." value={text} autoComplete="off" onBlur={() => { setText(value.join(", ")); }}
+    <TextField label="Symbols" hint={`Separate them with commas, such as ${usePrices().symbols}.`} value={text} autoComplete="off" onBlur={() => { setText(value.join(", ")); }}
       onChange={(next) => { setText(next); onChange(next.toUpperCase().split(/[\s,;]+/).filter(Boolean)); }} />
   );
 }

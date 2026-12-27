@@ -106,6 +106,16 @@ test("a day without numbers is a hole in the line and the word missing in the ta
   expect(Math.max(...heights)).toBeLessThan(212);
 });
 
+test("today's place in the past year is a part of the days", async ({ page }) => {
+  await page.route(/\/analytics\/volatility\/[0-9a-f-]{36}\?/, async (route) => {
+    const reply = await route.fetch();
+    const place = { percentile: 0.873, rank: 0.7, lowest: 0.16, median: 0.24, highest: 0.4, count: 252 };
+    await route.fulfill({ response: reply, json: { ...((await reply.json()) as object), place } });
+  });
+  await readings(page, "EDGE");
+  await expect(page.getByText("Implied volatility was lower on 87% of the last 252 days. Lowest 16.00%, median 24.00%, highest 40.00%.")).toBeVisible();
+});
+
 test("a symbol without options data says so and shows no zero", async ({ page }) => {
   await readings(page, "WILD");
   await expect(page.getByRole("figure", { name: "Implied volatility for 30 days" }).getByText("There are no numbers to draw.")).toBeVisible();

@@ -79,11 +79,20 @@ def scheduler_jobs(container: Container) -> list[Job]:
         )
     backups = BackupService(container.database, settings.database, settings.operations, container.clock)
     publisher = OutboxPublisher(container.database, container.bus, container.clock)
+    samples = []
+    if settings.live_prices.source == "sample":
+        samples = [
+            Job("made-up prices", 600 * _SECOND, container.samples.update, limit=timedelta(minutes=10)),
+            Job(
+                "made-up options", 600 * _SECOND, container.sample_options.update, limit=timedelta(minutes=10)
+            ),
+        ]
     return [
         *common_jobs(container, "scheduler"),
         Job("publish events", _SECOND, publisher.publish_pending),
         # The first backup gets a minute, so that a new start does not report it as missing.
         Job("health", 30 * _SECOND, operations.check_health, first_after=60 * _SECOND),
+        *samples,
         Job("downloads", 10 * _SECOND, container.downloads.run_next, limit=timedelta(hours=1)),
         Job("account values", 300 * _SECOND, container.performance.close_day, limit=timedelta(minutes=4)),
         Job("clean up", 60 * _SECOND, lambda: operations.run_daily("clean up", operations.clean_up)),

@@ -1,6 +1,7 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useState } from "react";
 import { NumberField, Select } from "../../shared/inputs";
-import { Button, Field } from "../../shared/ui";
+import { Button, ProblemNote, TextField, useAction } from "../../shared/ui";
+import { instrumentsOf, useSymbols } from "../../shared/useSymbols";
 import { type Definition, named, OPS, type Palette, words } from "./blocks";
 import { type Comparison, type Condition, type Given, groupOf, type IndicatorUse, isGroup, madeGroup, type MeasureUse, newComparison, newCondition, type Operand } from "./document";
 
@@ -34,7 +35,7 @@ export function ConditionEditor({ label, value, onChange, level = 0, remove }: E
 }
 
 function Row({ label, value, onChange, remove, extend }: Edit<Comparison> & { label: string; remove?: (() => void) | undefined; extend?: (() => void) | undefined }) {
-  const hint = [value.left, value.right].some((side) => isMeasure(side) && side.measure.endsWith("_pct")) ? "5% is written as 0.05." : undefined;
+  const hint = [value.left, value.right].map(scaleOf).find(Boolean);
   return (
     <fieldset className="comparison">
       <legend>{label}</legend>
@@ -50,6 +51,14 @@ function Row({ label, value, onChange, remove, extend }: Edit<Comparison> & { la
 const PRICES = ["open", "high", "low", "close", "volume"];
 const isIndicator = (item: Operand): item is IndicatorUse => typeof item === "object" && item !== null && "indicator" in item;
 const isMeasure = (item: Operand): item is MeasureUse => typeof item === "object" && item !== null && "measure" in item;
+
+/** How the number beside a measure is written. The server compares parts of one, never percent. */
+function scaleOf(item: Operand): string | undefined {
+  if (!isMeasure(item)) return undefined;
+  if (item.field === "percentile") return "From 0 to 1. Above 80% of the past year is 0.8.";
+  if (item.measure.endsWith("_pct")) return "5% is written as 0.05.";
+  return ["implied_volatility", "implied_volatility_change", "historical_volatility", "forecast_volatility", "risk_premium"].includes(item.measure) ? "20% is written as 0.2." : undefined;
+}
 
 function nameOf(item: Operand): string {
   if (item === null || typeof item === "number") return "number";
@@ -123,18 +132,33 @@ export function GivenField({ definition, value, onChange }: Edit<Given> & { defi
   );
 }
 
+/** Typed as a symbol and kept as the ID of the instrument. While it is not known, nothing is kept. */
+function BenchmarkField({ value, onChange }: Edit<MeasureUse>) {
+  const symbol = useSymbols(value.benchmark ? [value.benchmark] : []);
+  const [typed, setTyped] = useState<string | null>(null);
+  const find = useAction(async () => {
+    if (!typed?.trim()) return;
+    const [benchmark = ""] = await instrumentsOf([typed.trim().toUpperCase()]);
+    onChange({ ...value, benchmark });
+    setTyped(null);
+  });
+  return (
+    <>
+      <TextField label="Benchmark" hint="The symbol to compare with." value={typed ?? (value.benchmark ? symbol(value.benchmark) : "")} autoComplete="off"
+        onChange={(text) => { setTyped(text); find.clear(); if (value.benchmark) onChange({ ...value, benchmark: "" }); }} onBlur={() => { void find.run(); }} />
+      {find.error ? <ProblemNote error={find.error} /> : null}
+    </>
+  );
+}
+
 function MeasureDetails({ value, onChange }: Edit<MeasureUse>) {
   const { models } = useContext(PaletteContext);
   if (value.measure === "model") {
     return <Select label="Model" value={value.model ?? ""} choices={models.map((item) => [item.id, item.words] as const)} onChange={(model) => { onChange({ ...value, model }); }} />;
   }
   if (value.measure === "rotation") {
-    return (
-      <Field label="Benchmark" hint="The ID of an instrument, from the screen Instruments.">
-        {(ids) => <input {...ids} value={value.benchmark ?? ""} onChange={(event) => { onChange({ ...value, benchmark: event.target.value }); }} />}
-      </Field>
-    );
+    return <BenchmarkField value={value} onChange={onChange} />;
   }
   if (value.measure !== "implied_volatility") return null;
-  return <Select label="Which number" value={value.field ?? "value"} choices={[["value", "the value"], ["percentile", "its place in the past year (0 to 100)"]]} onChange={(field) => { onChange({ ...value, field }); }} />;
+  return <Select label="Which number" value={value.field ?? "value"} choices={[["value", "the value"], ["percentile", "its place in the past year"]]} onChange={(field) => { onChange({ ...value, field }); }} />;
 }

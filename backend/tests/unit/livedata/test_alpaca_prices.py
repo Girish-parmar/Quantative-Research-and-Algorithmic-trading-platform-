@@ -16,6 +16,7 @@ from order_samples import ACME, OTHER, Names
 from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.domain import Quote
 from quantdesk.core.errors import BrokerError
+from quantdesk.instruments.errors import InstrumentNotFoundError
 from quantdesk.instruments.models import Instrument, Right
 from quantdesk.livedata.models import Beat, PriceEvent, Trade
 from quantdesk.livedata.providers.alpaca import AlpacaPrices
@@ -36,11 +37,16 @@ QUOTE = {
 
 
 class Book(Names):
+    other_is_unknown = False
+
     async def get(self, instrument_id: UUID) -> Instrument:
         return next(i for i in (ACME, OTHER, CALL, FUTURE) if i.id == instrument_id)
 
     async def symbol(self, instrument_id: UUID) -> str:
-        return (await self.get(instrument_id)).symbol
+        item = await self.get(instrument_id)
+        if item is OTHER and self.other_is_unknown:
+            raise InstrumentNotFoundError("Alpaca has no name for it.")
+        return item.symbol
 
 
 class Socket:
@@ -138,6 +144,17 @@ async def test_trades_and_quotes_of_shares() -> None:
 async def test_what_ends_the_connection(messages: list[object], text: str) -> None:
     with pytest.raises(BrokerError, match=text):
         await Site(*messages).first(9, ACME)
+
+
+async def test_an_instrument_that_alpaca_does_not_know_does_not_stop_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For example a made-up one that is still followed."""
+    monkeypatch.setattr(Book, "other_is_unknown", True)
+    site = Site(CONNECTED, SIGNED_IN, SUBSCRIBED, [TRADE])
+    found = await site.first(3, OTHER, ACME)
+    assert ACME.id in {event.instrument_id for event in found if isinstance(event, Trade)}
+    assert OTHER.symbol not in json.dumps(site.socket.sent)
 
 
 # ---- options ----

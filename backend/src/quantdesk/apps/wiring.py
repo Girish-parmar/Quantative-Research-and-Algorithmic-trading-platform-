@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import random
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -12,9 +13,10 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
 from itertools import cycle, pairwise
+from math import exp, isfinite, log
 from pathlib import Path
-from typing import Literal, cast
-from uuid import UUID
+from typing import ClassVar, Literal, cast
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -49,7 +51,7 @@ from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import OrderLimits, RedisSettings, Settings
 from quantdesk.core.database import Database
-from quantdesk.core.domain import Bar, Mode, OrderIntent, Quote, Side, Timeframe, TradingCalendar
+from quantdesk.core.domain import Bar, Mode, OrderIntent, Quote, Session, Side, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.ids import new_id
 from quantdesk.core.logging import register_secret
@@ -62,17 +64,18 @@ from quantdesk.execution.models import Held, Span, Trades
 from quantdesk.execution.service import OrderPlanner
 from quantdesk.features.service import FeatureService
 from quantdesk.history.errors import NoHistoryError
-from quantdesk.history.models import Adjustment, Columns, Series
+from quantdesk.history.models import Adjustment, Columns, Incoming, Series
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory
 from quantdesk.history.providers.ibkr import IbkrHistory
+from quantdesk.history.providers.synthetic import SAMPLES, SampleHistory
 from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
 from quantdesk.indicators.models import Bars
 from quantdesk.indicators.sandbox import Sandbox
 from quantdesk.indicators.service import IndicatorService
-from quantdesk.instruments.errors import InstrumentError
-from quantdesk.instruments.models import Instrument, Kind, OptionName, Source
+from quantdesk.instruments.errors import InstrumentError, InstrumentNotFoundError
+from quantdesk.instruments.models import Instrument, Kind, OptionName, Right, Source
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.livedata.aggregator import LIVE_TIMEFRAMES
@@ -80,6 +83,7 @@ from quantdesk.livedata.models import LivePrice, PriceStatus
 from quantdesk.livedata.ports import PriceSource
 from quantdesk.livedata.providers.alpaca import AlpacaPrices, OptionPrice
 from quantdesk.livedata.providers.ibkr import IbkrPrices
+from quantdesk.livedata.providers.replay import SamplePrices
 from quantdesk.livedata.service import LiveDataService
 from quantdesk.market_events.models import EventKind
 from quantdesk.market_events.ports import EventReader
@@ -99,6 +103,7 @@ from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.optimize.repository import SavedOptimizations
 from quantdesk.optimize.service import OptimizeParts, OptimizeService
+from quantdesk.options_analytics.models import ContractDay, OpenInterestDay
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.orders.repository import SavedOrders
 from quantdesk.orders.service import OrderParts, OrderService
@@ -139,7 +144,9 @@ from quantdesk.validation.models import Subject
 from quantdesk.validation.repository import SavedFinals, SavedTrials, SavedValidations
 from quantdesk.validation.service import ValidationParts, ValidationService
 from quantdesk.validation.trials import TrialBook, returns_of
-from quantdesk.volatility.models import Measure, Quality
+from quantdesk.volatility import models as option_days
+from quantdesk.volatility.models import Measure, Quality, QuoteDay
+from quantdesk.volatility.pricing import Terms, american_price
 from quantdesk.volatility.service import VolatilityService
 
 _LOGGER = logging.getLogger(__name__)
@@ -276,6 +283,256 @@ class EntrySize:
         except IlliquidError as error:
             return str(error)
         return None
+
+
+SAMPLE = "sample"
+"""The source of made-up prices. The screens say so on every page."""
+
+
+class Samples:
+    """Keeps a small made-up market ready, so that everything can be tried without an account."""
+
+    _SINCE = datetime(2020, 1, 1, tzinfo=UTC)
+    _DAYS: ClassVar[dict[Timeframe, timedelta | None]] = {
+        Timeframe.D1: None,
+        Timeframe.M1: timedelta(days=90),
+    }
+    _USUAL = timedelta(days=1100)
+    """Three years of the other bars. One year of them is kept for final tests (my choice)."""
+
+    def __init__(
+        self,
+        source: SampleHistory,
+        instruments: InstrumentService,
+        history: HistoryService,
+        livedata: LiveDataService,
+        calendar: TradingCalendar,
+        clock: Clock,
+    ) -> None:
+        self._source = source
+        self._instruments = instruments
+        self._history = history
+        self._livedata = livedata
+        self._calendar = calendar
+        self._clock = clock
+
+    async def minutes(self, instrument_id: UUID, start: datetime, end: datetime) -> list[Bar] | None:
+        """It also gives the minute that is still running. Only the made-up live prices may use it."""
+        item = await self._instruments.get(instrument_id, self._clock.now())
+        if item.symbol not in SAMPLES:
+            return []
+        found = await self._source.fetch(item.symbol, item.kind, Timeframe.M1, start, end)
+        return [bar.checked(instrument_id) for bar in found.bars]
+
+    async def update(self) -> None:
+        """Adds what is missing. A stop does no harm: the next run goes on."""
+        now = self._clock.now()
+        finished = [
+            s.closes for s in self._calendar.sessions(now - timedelta(days=10), now) if s.closes <= now
+        ]
+        items = [await self._item(symbol, now) for symbol in SAMPLES]
+        saved = {
+            (item.id, batch.series.timeframe): batch.end  # the newest one comes first
+            for item in items
+            for batch in reversed(await self._history.batches(item.id))
+            if batch.series.source == SAMPLE and batch.accepted
+        }
+        # The days first: they are quick, and most things need only them. The minutes take longest.
+        for timeframe in reversed(Timeframe):
+            for item in items:
+                await self._save(item, timeframe, saved.get((item.id, timeframe)), finished[-1])
+
+    async def _item(self, symbol: str, now: datetime) -> Instrument:
+        try:
+            return await self._instruments.from_symbol(Source.OWN, symbol, now)
+        except InstrumentNotFoundError:
+            item = Instrument(
+                uuid4(), SAMPLES[symbol].kind, symbol, "MADE UP", "USD", Decimal(1), Decimal("0.01"),
+                self._SINCE,
+            )  # fmt: skip
+            await self._instruments.add(item, {})
+            await self._livedata.watch(item.id)
+            return item
+
+    async def _save(
+        self, item: Instrument, timeframe: Timeframe, last: datetime | None, end: datetime
+    ) -> None:
+        length = self._DAYS.get(timeframe, self._USUAL)
+        midnight = end.replace(hour=0, minute=0)  # a period may not begin in the middle of a trading day
+        start = last or (max(self._SINCE, midnight - length) if length else self._SINCE)
+        if start >= end:
+            return
+        found = await self._source.fetch(item.symbol, item.kind, timeframe, start, end)
+        series = Series(item.id, timeframe, SAMPLE, self._source.adjustment)
+        incoming = Incoming(series, start, end, found.bars, found.originals)
+        await self._history.save(incoming, by=None)
+
+
+class SampleOptions:
+    """Option quotes and open interest of a day, made up like the prices of the shares.
+
+    They are only for the readings on the screen Analytics. No option can be traded with them.
+    """
+
+    _SYMBOLS = ("DEMO1", "DEMO4")
+    _BACK = timedelta(days=375)
+    """A little more than the year that the readings compare with."""
+    _LISTED = timedelta(days=60)
+    _RATE = 0.04
+    _STRIKES = range(-6, 7)
+
+    def __init__(
+        self,
+        source: SampleHistory,
+        instruments: InstrumentService,
+        volatility: VolatilityService,
+        interest: OptionsAnalyticsService,
+        calendar: TradingCalendar,
+        clock: Clock,
+    ) -> None:
+        self._source = source
+        self._instruments = instruments
+        self._volatility = volatility
+        self._interest = interest
+        self._calendar = calendar
+        self._clock = clock
+
+    async def update(self) -> None:
+        """Adds the days that are missing. A stop does no harm: the next run goes on."""
+        now = self._clock.now()
+        sessions = [
+            s for s in self._calendar.sessions(now - self._BACK - self._LISTED, now) if s.closes <= now
+        ]
+        for symbol in self._SYMBOLS:
+            try:
+                share = await self._instruments.from_symbol(Source.OWN, symbol, now)
+            except InstrumentNotFoundError:
+                continue  # its prices come first
+            bars = await self._source.fetch(symbol, share.kind, Timeframe.D1, sessions[0].opens, now)
+            closes = {bar.end: bar.close for bar in bars.bars}
+            await self._list(share, sessions, closes)
+            days = (now - sessions[0].opens).days
+            levels = dict(await self._volatility.history(share.id, days=days, as_of=now))
+            totals = dict(await self._interest.history(share.id, days=days, as_of=now))
+            for session in sessions:
+                if session.closes < now - self._BACK:
+                    continue
+                contracts = (
+                    (await self._chain(share, session.closes))
+                    if (levels.get(session.day) is None or totals.get(session.day) is None)
+                    else ()
+                )
+                if not contracts:
+                    continue
+                if levels.get(session.day) is None and session.closes + self._AFTER <= now:
+                    quotes = await asyncio.to_thread(
+                        self._quotes, share, session, closes[session.closes], contracts
+                    )
+                    await self._volatility.record(quotes)
+                known_at = datetime.combine(session.day + timedelta(days=1), time(12), UTC)
+                if totals.get(session.day) is None and known_at <= now:
+                    numbers = self._numbers(share, session, closes[session.closes], contracts)
+                    await self._interest.record(
+                        OpenInterestDay(share.id, session.day, known_at, SAMPLE, numbers)
+                    )
+
+    _AFTER = timedelta(minutes=5)
+
+    async def _chain(self, share: Instrument, moment: datetime) -> Sequence[Instrument]:
+        return (await self._instruments.chain(share.id, moment)).contracts
+
+    async def _list(
+        self, share: Instrument, sessions: Sequence[Session], closes: Mapping[datetime, Decimal]
+    ) -> None:
+        """New contracts twice a month, with strikes on both sides of the price of that day."""
+        by_day = {session.day: session for session in sessions}
+        friday = sessions[0].day + timedelta(days=(4 - sessions[0].day.weekday()) % 7)
+        while (asked := friday - self._LISTED) <= sessions[-1].day:
+            expiry, friday = friday, friday + timedelta(days=7)
+            if (expiry.day - 1) // 7 not in (0, 2):
+                continue  # only the first and the third Friday of a month
+            day = next((one for one in by_day if one >= asked), None)
+            while self._calendar.session(expiry) is None:
+                expiry -= timedelta(days=1)  # a holiday
+            if day is None or expiry <= day:
+                continue
+            session = by_day[day]
+            if any(c.expiry == expiry for c in await self._chain(share, session.closes)):
+                continue
+            price = closes[session.closes]
+            step = max(Decimal(1), (price / 20).quantize(Decimal(1)))
+            middle = (price / step).quantize(Decimal(1)) * step
+            names = [
+                OptionName(share.symbol, expiry, right, middle + step * place)
+                for place in self._STRIKES
+                for right in Right
+                if middle + step * place > 0
+            ]
+            await self._instruments.add_many(
+                [
+                    (
+                        Instrument(
+                            uuid4(), Kind.OPTION, name.compact, share.exchange, "USD", Decimal(100),
+                            Decimal("0.01"), session.opens, underlying_id=share.id, expiry=expiry,
+                            strike=name.strike, right=name.right,
+                        ),
+                        {},
+                    )
+                    for name in names
+                ]
+            )  # fmt: skip
+
+    @staticmethod
+    def _wave(name: str, day: date) -> float:
+        """Moves slowly around zero, and is the same again for the same day."""
+        found = 0.0
+        for back in range(30):
+            source = random.Random(f"{name} {day - timedelta(days=back)}")  # noqa: S311 - repeatable on purpose
+            found += (source.random() - 0.5) * 0.85**back
+        return found
+
+    def _quotes(
+        self, share: Instrument, session: Session, price: Decimal, contracts: Sequence[Instrument]
+    ) -> QuoteDay:
+        usual = SAMPLES[share.symbol].noise * 252**0.5
+        contracts = [one for one in contracts if one.expiry != session.day]  # those have no time left
+        level = usual * exp(0.35 * self._wave(f"{share.symbol} volatility", session.day) + 0.05)
+        count, spot = len(contracts), float(price)
+        strikes = np.array([float(one.strike or 0) for one in contracts])
+        ends = [self._calendar.session(one.expiry or session.day) for one in contracts]
+        years = [(end.closes - session.closes) / timedelta(days=365) if end else 0 for end in ends]
+        terms = Terms(
+            is_call=np.array([one.right is Right.CALL for one in contracts]),
+            spot=np.full(count, spot),
+            strike=strikes,
+            years=np.array(years),
+            rate=np.full(count, self._RATE),
+            dividend_yield=np.zeros(count),
+        )
+        prices = american_price(terms, level * (1 - 0.4 * np.log(strikes / spot)))  # falls cost more
+        quotes = []
+        for one, value in zip(contracts, prices, strict=True):
+            if not isfinite(value) or value < 0.05:
+                quotes.append(option_days.OptionQuote(one.id, None, None))
+                continue
+            half = max(0.01, 0.01 * value)
+            bid, ask = (Decimal(str(round(side, 2))) for side in (value - half, value + half))
+            quotes.append(option_days.OptionQuote(one.id, bid, ask))
+        at = session.closes
+        return QuoteDay(share.id, at, at + self._AFTER, price, self._RATE, 0.0, SAMPLE, tuple(quotes))
+
+    def _numbers(
+        self, share: Instrument, session: Session, price: Decimal, contracts: Sequence[Instrument]
+    ) -> tuple[ContractDay, ...]:
+        found = []
+        for one in contracts:
+            away = log(float(one.strike or price) / float(price)) / 0.12
+            age = min(1.0, (session.day - one.valid_from.date()).days / 40)
+            mood = exp(self._wave(f"{share.symbol} {one.right}", session.day))
+            interest = int(9000 * exp(-(away**2)) * age * mood)
+            source = random.Random(f"{one.symbol} {session.day}")  # noqa: S311 - repeatable on purpose
+            found.append(ContractDay(one.id, interest, int(interest * source.uniform(0.05, 0.3))))
+        return tuple(found)
 
 
 class StoredBars:
@@ -1142,8 +1399,10 @@ class Container:
     costs: CostService
     slippage: SlippageService
     price_source: PriceSource
-    price_login: BrokerLogin
-    """Without it there are no live prices, and every price is missing."""
+    price_login: BrokerLogin | None
+    """Without this login real prices do not arrive, and every price is missing. None: none is needed."""
+    samples: Samples
+    sample_options: SampleOptions
     gateway: IbkrGateway
     http: AsyncClient
     parameters: ParameterService
@@ -1218,10 +1477,11 @@ def build_container(
     gateway = IbkrGateway(ibkr_login.read, settings.brokers.ibkr)
     alpaca = AlpacaHistory(http, login.keys, calendar, clock)
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
-    minutes = RecentMinutes(alpaca, instruments, clock)
+    made_up, live_source = SampleHistory(calendar), settings.live_prices.source
+    minutes = RecentMinutes(made_up if live_source == SAMPLE else alpaca, instruments, clock)
     livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
     learn, ibkr_names = partial(instruments.add_name, Source.IBKR), Names(instruments, Source.IBKR, clock)
-    from_ibkr = settings.live_prices.source == "ibkr"
+    samples = Samples(made_up, instruments, history, livedata, calendar, clock)
     prices = AlpacaPrices(
         http,
         login.keys,
@@ -1230,6 +1490,11 @@ def build_container(
         stock_feed=settings.live_prices.stock_feed,
         option_feed=settings.live_prices.option_feed,
     )
+    live_prices: dict[str, PriceSource] = {
+        SAMPLE: SamplePrices(samples, clock),
+        "alpaca": prices,
+        "ibkr": IbkrPrices(gateway.reach, Contracts(ibkr_names, learn), ibkr_names, clock),
+    }
     options = LiveOptions(prices, login, instruments, livedata, max_price_age)
     bars = StoredBars(history, instruments, calendar, market_events, livedata)
     features = FeatureService(database, clock, calendar, history, indicators, volatility, market_events)
@@ -1350,21 +1615,16 @@ def build_container(
             clock,
             instruments,
             history,
-            {"alpaca": alpaca, "ibkr": IbkrHistory(gateway, calendar, clock)},
+            {SAMPLE: made_up, "alpaca": alpaca, "ibkr": IbkrHistory(gateway, calendar, clock)},
         ),
         max_price_age=max_price_age,
         livedata=livedata,
         costs=costs,
         slippage=slippage,
-        price_source=IbkrPrices(
-            gateway.reach,
-            Contracts(ibkr_names, learn),
-            ibkr_names,
-            clock,
-        )
-        if from_ibkr
-        else prices,
-        price_login=ibkr_login if from_ibkr else login,
+        price_source=live_prices[live_source],
+        price_login={"ibkr": ibkr_login, "alpaca": login}.get(live_source),
+        samples=samples,
+        sample_options=SampleOptions(made_up, instruments, volatility, options_analytics, calendar, clock),
         gateway=gateway,
         http=http,
         parameters=ParameterService(database, clock),

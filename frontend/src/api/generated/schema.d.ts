@@ -328,7 +328,8 @@ export interface paths {
         /** Find */
         get: operations["find_api_v1_instruments_get"];
         put?: never;
-        post?: never;
+        /** Add */
+        post: operations["add_api_v1_instruments_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4578,6 +4579,8 @@ export interface components {
         /** SessionView */
         SessionView: {
             mode: components["schemas"]["Mode"];
+            /** Prices */
+            prices: string;
             person: components["schemas"]["Me"] | null;
         };
         /** SetBody */
@@ -4665,6 +4668,26 @@ export interface components {
          * @enum {string}
          */
         Severity: "critical" | "high" | "medium" | "low";
+        /** ShareBody */
+        ShareBody: {
+            /** Symbol */
+            symbol: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "share" | "etf";
+            /**
+             * Exchange
+             * @enum {string}
+             */
+            exchange: "NYSE" | "NASDAQ" | "ARCA" | "AMEX" | "BATS";
+            /**
+             * Since
+             * Format: date
+             */
+            since: string;
+        };
         /**
          * Side
          * @enum {string}
@@ -6457,6 +6480,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentView"];
+                };
+            };
+            /** @description It failed */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedRequest"];
+                };
+            };
+        };
+    };
+    add_api_v1_instruments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

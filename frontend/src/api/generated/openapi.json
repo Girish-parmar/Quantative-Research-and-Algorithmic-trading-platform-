@@ -914,6 +914,45 @@
       }
      }
     }
+   },
+   "post": {
+    "tags": [
+     "instruments"
+    ],
+    "summary": "Add",
+    "operationId": "add_api_v1_instruments_post",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ShareBody"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InstrumentView"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
    }
   },
   "/api/v1/instruments/{instrument_id}": {
@@ -12786,6 +12825,10 @@
      "mode": {
       "$ref": "#/components/schemas/Mode"
      },
+     "prices": {
+      "type": "string",
+      "title": "Prices"
+     },
      "person": {
       "anyOf": [
        {
@@ -12800,6 +12843,7 @@
     "type": "object",
     "required": [
      "mode",
+     "prices",
      "person"
     ],
     "title": "SessionView"
@@ -12983,6 +13027,48 @@
      "low"
     ],
     "title": "Severity"
+   },
+   "ShareBody": {
+    "properties": {
+     "symbol": {
+      "type": "string",
+      "pattern": "^[A-Z]{1,5}(\\.[A-Z])?$",
+      "title": "Symbol"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "share",
+       "etf"
+      ],
+      "title": "Kind"
+     },
+     "exchange": {
+      "type": "string",
+      "enum": [
+       "NYSE",
+       "NASDAQ",
+       "ARCA",
+       "AMEX",
+       "BATS"
+      ],
+      "title": "Exchange"
+     },
+     "since": {
+      "type": "string",
+      "format": "date",
+      "title": "Since"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "symbol",
+     "kind",
+     "exchange",
+     "since"
+    ],
+    "title": "ShareBody"
    },
    "Side": {
     "type": "string",

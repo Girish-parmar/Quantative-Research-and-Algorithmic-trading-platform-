@@ -9,7 +9,7 @@ import { NumberField, Select } from "../../shared/inputs";
 import { Button, Field, Note, Panel, ProblemNote, Screen, TextField, useAction } from "../../shared/ui";
 import { useData } from "../../shared/useData";
 import { useDisplay } from "../../shared/useDisplay";
-import { useMay } from "../auth/session";
+import { useMay, usePrices } from "../auth/session";
 import { ParametersEditor } from "../parameters/ParametersEditor";
 import { definitionsOf, usual, type Values } from "../parameters/sets";
 import { ValuesEditor } from "../parameters/ValuesEditor";
@@ -41,7 +41,7 @@ export default function IndicatorsScreen() {
 }
 
 type Shown = Prices & { preview: Schemas["PreviewView"] };
-const START: Wish = { symbol: "", source: "alpaca", timeframe: "1d", prices: "split", days: 365 };
+const START = { symbol: "", timeframe: "1d", days: 365 } as const;
 
 const asParameters = (definitions: Definition[]): Record<string, Parameter> => {
   const plain = (value: string | number | null) => (value === null ? null : Number(value));
@@ -50,7 +50,8 @@ const asParameters = (definitions: Definition[]): Record<string, Parameter> => {
 
 function Preview({ item }: { item: Indicator }) {
   const parameters = asParameters(item.definitions as Definition[]);
-  const [wish, setWish] = useState(START);
+  const usualPrices = usePrices();
+  const [wish, setWish] = useState<Wish>({ ...START, ...usualPrices });
   const [values, setValues] = useState<Values>(() => usual(parameters));
   const [shown, setShown] = useState<Shown | null>(null);
   const { time, short } = useDisplay();

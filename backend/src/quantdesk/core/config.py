@@ -131,7 +131,7 @@ class BrokerSettings(_Section):
 
 
 class LivePriceSettings(_Section):
-    source: Literal["alpaca", "ibkr"]
+    source: Literal["sample", "alpaca", "ibkr"]
     stock_feed: Literal["iex", "sip"]
     option_feed: Literal["indicative", "opra"]
 

@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import psutil
 from redis.asyncio import Redis
@@ -22,6 +23,7 @@ from quantdesk.core.redis_bus import RedisBus
 from quantdesk.operations.models import HealthItem
 from quantdesk.operations.repository import OperationsRepository
 
+_NEW_YORK = ZoneInfo("America/New_York")
 _SECONDS = 5
 # My choice, all four.
 _MIN_FREE_MEMORY = 0.05
@@ -122,14 +124,16 @@ class HealthChecks:
         oldest = min((moment for moment in waiting if moment is not None), default=None)
         if oldest is None or self.clock.now() - oldest <= _MAX_EVENT_WAIT:
             return HealthItem("events", "No event waits too long.")
-        text = f"An event has been waiting since {oldest:%Y-%m-%d %H:%M} UTC."
+        text = f"An event has been waiting since {oldest.astimezone(_NEW_YORK):%Y-%m-%d %H:%M} in New York."
         return HealthItem("events", text, ErrorCode.SYSTEM_UNAVAILABLE)
 
     async def _backup(self) -> HealthItem:
         async with self._database.transaction() as session:
             newest = await OperationsRepository(session).backups(limit=1)
         if newest and self.clock.now() - newest[0].created_at <= _MAX_BACKUP_AGE:
-            return HealthItem("backup", f"Made at {newest[0].created_at:%Y-%m-%d %H:%M} UTC.")
+            return HealthItem(
+                "backup", f"Made at {newest[0].created_at.astimezone(_NEW_YORK):%Y-%m-%d %H:%M} in New York."
+            )
         return HealthItem("backup", "There is no recent backup.", ErrorCode.SYSTEM_UNAVAILABLE)
 
     async def versions(self) -> dict[str, str]:

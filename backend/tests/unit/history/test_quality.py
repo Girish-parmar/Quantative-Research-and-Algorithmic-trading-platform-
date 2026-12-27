@@ -2,6 +2,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal as D
+from zoneinfo import ZoneInfo
 
 import pytest
 from history_samples import CALENDAR, END, NOW, START, clean, names
@@ -83,6 +84,13 @@ def test_each_planted_error_is_caught(name: str, severity: Severity, damage: Cal
     assert next(f for f in findings if f.check == name).severity is severity
 
 
+def test_the_place_is_told_in_the_time_of_the_stock_market() -> None:
+    bars = clean(Timeframe.M5)
+    bars[0] = replace(bars[0], low=D(0))
+    detail = check(bars)[0].detail
+    assert detail.endswith(f"First at {bars[0].start.date()} 09:30 in New York.")
+
+
 def test_a_bar_from_the_future_is_caught() -> None:
     early = START + timedelta(days=3)
     assert "future" in names(check_bars(clean(), Timeframe.M5, Kind.ETF, START, END, CALENDAR, early))
@@ -93,7 +101,9 @@ def test_missing_bars_are_counted_and_located() -> None:
     (gap,) = check([*bars[:10], *bars[13:50], *bars[51:]])
     assert gap.count == 4
     assert gap.first_at == bars[10].start
-    assert bars[10].start.isoformat() in gap.detail
+    assert (
+        f"{bars[10].start.astimezone(ZoneInfo('America/New_York')):%Y-%m-%d %H:%M} in New York" in gap.detail
+    )
 
 
 def test_only_futures_may_have_prices_below_zero() -> None:

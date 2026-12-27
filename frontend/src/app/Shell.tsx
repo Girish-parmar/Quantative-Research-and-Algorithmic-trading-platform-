@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
-import { type Session, usePerson } from "../features/auth/session";
+import { type Session, usePerson, usePrices } from "../features/auth/session";
 import { api, ok } from "../shared/api";
 import { clock } from "../shared/format";
 import { type LiveUpdates, useConnection } from "../shared/live";
 import { fit, Link, usePath } from "../shared/router";
 import { Button, ProblemNote, useAction } from "../shared/ui";
 import { EmergencyButton, EmergencyNote } from "./Emergency";
+import { MarketHours } from "./MarketHours";
 import { ModeMark } from "./ModeMark";
 import { SCREENS } from "./screens";
 
@@ -20,6 +21,7 @@ export function Shell({ mode, live, children }: { mode: Session["mode"]; live: L
       <main id="content" tabIndex={-1}>
         <LostConnection live={live} />
         <EmergencyNote />
+        {usePrices().source === "sample" ? <p className="made-up"><strong>Made-up prices.</strong> A computer invents them for DEMO1 to DEMO5. They say nothing about a real market.</p> : null}
         <div className="content">{children}</div>
       </main>
       <EmergencyButton />
@@ -39,6 +41,7 @@ function TopBar({ live }: { live: LiveUpdates }) {
         <Button className="menu" aria-expanded={isOpen} aria-controls="screens" onClick={() => { setOpen(isOpen ? null : path); }}>Menu</Button>
       </div>
       <ConnectionMark live={live} />
+      <MarketHours />
       <nav id="screens" aria-label="Screens" className={isOpen ? "open" : ""}>
         {[...groups].map(([group, screens]) => (
           <div key={group}>

@@ -39,6 +39,7 @@ EXPECTED = {
     "POST /api/v1/users/{user_id}/disable": P.MANAGE_USERS,
     "POST /api/v1/users/{user_id}/reset-login": P.MANAGE_USERS,
     "GET /api/v1/instruments": P.VIEW,
+    "POST /api/v1/instruments": P.RESEARCH,
     "GET /api/v1/instruments/{instrument_id}": P.VIEW,
     "GET /api/v1/instruments/{instrument_id}/chain": P.VIEW,
     "GET /api/v1/events": P.VIEW,
