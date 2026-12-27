@@ -20,6 +20,9 @@ def new_trace_id(clock: Clock) -> str:
     return "".join(_ALPHABET[(number >> (5 * place)) & 31] for place in reversed(range(_TRACE_LENGTH)))
 
 
+ORDER_PREFIX = "qd-"
+
+
 def client_order_id(intent_id: UUID) -> str:
     """The same intent always gives the same ID, so a repeat can be recognised."""
-    return f"qd-{intent_id.hex}"
+    return f"{ORDER_PREFIX}{intent_id.hex}"

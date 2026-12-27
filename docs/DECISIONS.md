@@ -151,6 +151,15 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-143 | 2026-12-27 | T060 | Prices of the legs of a combined simulated order may be at most 60 seconds apart (my choice). An error message is never counted as "the order does not exist". | Old prices would allow fills that never could happen. |
 | D-144 | 2026-12-27 | T060 | Room for cancels and exits is kept in the call limit. They are also tried while other calls are paused after five failures. | An exit must not wait for a normal call. |
 | D-145 | 2026-12-27 | T060 | A broker is asked before a login is saved. The database itself refuses any mode but paper. After a lockout the login is deleted. | A live account cannot be connected, also not by a mistake in the code. |
+| D-146 | T061 | An order is saved as "submitting" before it is sent. After a stop in between, the broker is asked. It is never sent again. | Safer than sending twice. |
+| D-147 | T061 | "Not received" needs two clear answers of the broker, at least 10 seconds apart. No answer is not a "no" (my choice). | One early "no" can be wrong. |
+| D-148 | T061 | New entries need a clean comparison with the broker that is not older than 15 minutes. A lost connection, an unclear order or a trade missing from the ledger also stops them. Exits stay possible (my choice of 15 minutes). | Unknown state means no new risk. |
+| D-149 | T061 | The comparison runs every 5 minutes, and every minute after a difference. It looks up to three times, 2 seconds apart, before the alarm. | A trade can happen between two questions. |
+| D-150 | T061 | Cash may differ by 1 dollar, plus 1 dollar for each trade whose fees are not known yet (my choice). | Small rounding is no alarm. |
+| D-151 | T061 | An order that we count as ended, but that is open at the broker, is reported and cancelled there. | Nobody waits for it, so it must not be filled later. |
+| D-152 | T061 | The web app only saves the wish to cancel or approve. The trading process does it at its next turn. | Only one process talks to the broker about orders. |
+| D-153 | T061 | The price of a sent order is never changed. A new price needs a cancel and a new order with a new risk decision. | Every price that reaches a broker was checked by risk. |
+| D-154 | T061 | An owner's approval counts for 5 minutes, and risk decides again after it. It applies to live orders only, which cannot be saved yet. | Prices change while a person reads. |
 
 ## Library licences
 

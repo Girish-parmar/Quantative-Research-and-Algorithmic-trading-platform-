@@ -27,7 +27,7 @@ from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock, SystemClock
 from quantdesk.core.config import OrderLimits, RedisSettings, Settings
 from quantdesk.core.database import Database
-from quantdesk.core.domain import Bar, Quote, Side, Timeframe, TradingCalendar
+from quantdesk.core.domain import Bar, Mode, OrderIntent, Quote, Side, Timeframe, TradingCalendar
 from quantdesk.core.errors import BrokerError, ErrorCode
 from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
@@ -56,10 +56,13 @@ from quantdesk.notifications.service import NotificationService, Recipients
 from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
+from quantdesk.orders.repository import SavedOrders
+from quantdesk.orders.service import OrderParts, OrderService
 from quantdesk.parameters.service import ParameterService
 from quantdesk.performance.service import PerformanceService
 from quantdesk.portfolio.models import Mark
 from quantdesk.portfolio.service import PortfolioService
+from quantdesk.risk.models import Facts, units_of
 from quantdesk.risk.repository import SavedDecisions
 from quantdesk.risk.service import RiskEngine, RiskService
 from quantdesk.scanner.conditions import MeasureValue, View
@@ -465,9 +468,78 @@ class UsualCosts:
     async def fees(
         self, item: Instrument, side: Side, quantity: Decimal, price: Decimal, at: datetime
     ) -> Decimal | None:
-        broker = "ibkr" if item.kind is Kind.FUTURE else "alpaca"
+        broker = _price_list(item)
         day = at.astimezone(_NEW_YORK).date()
         return self._costs.total([self._costs.order(broker, item, side, quantity, price, day)])
+
+
+def _price_list(item: Instrument, broker: BrokerName = BrokerName.SIMULATED) -> str:
+    """The simulated broker charges like the real one that can trade this."""
+    if broker is BrokerName.IBKR or item.kind is Kind.FUTURE:
+        return "ibkr"
+    return "alpaca"
+
+
+class LiveFacts:
+    """What risk needs to know of the market. Greeks and margins join with the first broker (T064, T065)."""
+
+    _USABLE = frozenset({PriceStatus.FRESH, PriceStatus.STALE})
+    """Risk looks at the age itself."""
+
+    def __init__(
+        self,
+        livedata: LiveDataService,
+        instruments: InstrumentService,
+        daily: DailyFacts,
+        costs: CostService,
+        brokers: BrokerService,
+    ) -> None:
+        self._livedata = livedata
+        self._instruments = instruments
+        self._daily = daily
+        self._costs = costs
+        self._brokers = brokers
+
+    async def facts(self, instrument_ids: Collection[UUID], as_of: datetime) -> Mapping[UUID, Facts]:
+        known = await self._instruments.get_many(sorted(instrument_ids), as_of)
+        under = {item.underlying_id for item in known.values() if item.underlying_id} - known.keys()
+        known |= await self._instruments.get_many(sorted(under), as_of)
+        found = {}
+        for watched in await self._livedata.prices():
+            item, price = known.get(watched.instrument_id), watched.price
+            if item is None or price is None:
+                continue
+            usable = watched.status in self._USABLE
+            volume = (await self._daily.of(item.id, as_of)).volume
+            bid, ask = (price.bid, price.ask) if usable else (None, None)
+            found[item.id] = Facts(item, bid, ask, price.priced_at, volume)
+        return found
+
+    async def fees_per_unit(self, intent: OrderIntent, as_of: datetime) -> Decimal | None:
+        limit = intent.limit_price
+        if limit is None:
+            return None
+        broker = next(
+            (c.broker for c in await self._brokers.connections() if c.account_id == intent.account_id), None
+        )
+        if broker is None:
+            return None
+        day = as_of.astimezone(_NEW_YORK).date()
+        orders = []
+        for leg in intent.legs:
+            item = await self._instruments.get(leg.instrument_id, as_of)
+            # For several legs the limit is a net price. The fees of a sale depend on it only a little.
+            orders.append(
+                self._costs.order(_price_list(item, broker), item, leg.side, leg.quantity, abs(limit), day)
+            )
+        return self._costs.total(orders) / units_of(intent.legs)
+
+
+class NoEmergency:
+    """Until the emergency module exists (T063)."""
+
+    async def blocks(self, account_id: UUID) -> tuple[str, ...]:
+        return ()
 
 
 def _simulated(settings: Settings, clock: Clock, instruments: InstrumentReader, terms: UsualCosts) -> Builder:
@@ -521,6 +593,7 @@ class Container:
     performance: PerformanceService
     daily: DailyFacts
     brokers: BrokerService
+    orders: OrderService
     notifications: NotificationService
     operations: OperationsService
 
@@ -579,6 +652,25 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         secrets,
         {BrokerName.SIMULATED: _simulated(settings, clock, instruments, UsualCosts(costs, daily))},
     )
+    risk = RiskService(
+        RiskEngine(settings.order_limits, settings.risk_limits),
+        SavedDecisions(database),
+        market_events,
+        clock,
+    )
+    ask = settings.risk_limits.live.require_approval_per_order
+    orders = OrderService(
+        OrderParts(
+            SavedOrders(database),
+            brokers,
+            risk,
+            portfolio,
+            LiveFacts(livedata, instruments, daily, costs, brokers),
+            NoEmergency(),
+            clock,
+            ask_owner=lambda intent: ask and intent.mode is Mode.LIVE,
+        )
+    )
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -591,12 +683,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         secrets=secrets,
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
-        risk=RiskService(
-            RiskEngine(settings.order_limits, settings.risk_limits),
-            SavedDecisions(database),
-            market_events,
-            clock,
-        ),
+        risk=risk,
         instruments=instruments,
         calendar=calendar,
         market_events=market_events,
@@ -627,6 +714,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         ),
         daily=daily,
         brokers=brokers,
+        orders=orders,
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
