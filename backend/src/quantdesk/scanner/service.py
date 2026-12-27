@@ -1,6 +1,7 @@
 """Save scans and run them. A scan only looks. It has no way to place an order."""
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -17,6 +18,8 @@ from quantdesk.scanner.errors import ScanError
 from quantdesk.scanner.models import TIME_BUDGET, Scan, ScanDraft, ScanResult
 from quantdesk.scanner.ports import BarReader, MeasureReader
 from quantdesk.scanner.repository import ScanRepository
+
+_LOGGER = logging.getLogger(__name__)
 
 _READ_AT_ONCE = 100
 _AT_ONCE = 25
@@ -110,8 +113,12 @@ class ScannerService:
                         async for answer in self.engine.stream(condition, part, rank_by=rank_by):
                             answers.append(answer)
                         await asyncio.sleep(0)
-        except TimeoutError:
-            pass  # the result names what is missing
+        except TimeoutError:  # the result names what is missing
+            _LOGGER.warning(
+                "A scan ran out of time: %s of %s instruments were finished.",
+                len(answers),
+                len(draft.instrument_ids),
+            )
         return answers
 
 

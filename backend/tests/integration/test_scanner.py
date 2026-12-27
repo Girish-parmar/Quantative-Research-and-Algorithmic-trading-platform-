@@ -239,7 +239,9 @@ async def test_500_instruments_within_the_time_budget(container: Container) -> N
     assert seconds < TIME_BUDGET.total_seconds()
 
 
-async def test_what_is_not_finished_in_time_is_named(container: Container) -> None:
+async def test_what_is_not_finished_in_time_is_named(
+    container: Container, caplog: pytest.LogCaptureFixture
+) -> None:
     days = days_since(date(2025, 6, 2))
     shares = [await add_share(container, f"S{n}") for n in range(3)]
     for share in shares:
@@ -264,6 +266,7 @@ async def test_what_is_not_finished_in_time_is_named(container: Container) -> No
     result = await slow.run(scan.id, as_of=NOW)
     assert perf_counter() - begin < 3
     assert set(result.unfinished) == set(shares[1:])
+    assert "1 of 3 instruments" in caplog.text
     assert [a.instrument_id for a in result.others] == [shares[0]]
 
 

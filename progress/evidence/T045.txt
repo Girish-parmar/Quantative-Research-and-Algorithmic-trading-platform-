@@ -1,6 +1,6 @@
-T045, full backend run in parallel parts. Date: 2026-12-27T04:34:23Z
+T045, full backend run in parallel parts. Date: 2026-12-27T04:39:14Z
 
-$ uv run pytest -s -q tests/integration/test_scanner.py -k 500
+$ uv run pytest -s -q tests/integration/test_scanner.py -k 500   (measured on its own)
 500 instruments, 4 conditions: 4.0 seconds. Budget: 0:00:10.
 .
 1 passed, 8 deselected in 23.46s
@@ -912,7 +912,7 @@ tests/unit/volatility/test_reading.py::test_the_table[0.2-1.5-True-Options are c
 tests/unit/volatility/test_reading.py::test_the_table[0.8--1.5-None-It fell, but earnings dates are unknown-None] PASSED [ 99%]
 tests/unit/volatility/test_reading.py::test_the_limits_can_be_changed PASSED [100%]
 
-============================= 879 passed in 31.36s =============================
+============================= 879 passed in 29.19s =============================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_permissions.py tests/integration/test_migrations.py tests/integration/test_users.py tests/integration/test_history.py tests/integration/test_notifications.py
@@ -1020,7 +1020,7 @@ tests/integration/test_notifications.py::test_secrets_are_removed_from_an_alert 
 tests/integration/test_notifications.py::test_alerts_can_be_sent_while_the_database_is_down PASSED [ 98%]
 tests/integration/test_notifications.py::test_people_see_accept_and_test_only_their_own_alerts PASSED [100%]
 
-======================== 94 passed in 61.59s (0:01:01) =========================
+============================= 94 passed in 55.16s ==============================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_options_analytics.py tests/integration/test_indicators.py tests/integration/test_backups.py tests/integration/test_livedata.py tests/integration/test_market_events.py tests/integration/test_redis_bus.py
@@ -1094,7 +1094,7 @@ tests/integration/test_redis_bus.py::test_unfinished_work_is_not_taken_from_a_ha
 tests/integration/test_redis_bus.py::test_a_broken_message_is_reported_and_kept PASSED [ 98%]
 tests/integration/test_redis_bus.py::test_the_bus_recovers_when_redis_lost_its_data PASSED [100%]
 
-======================== 60 passed in 72.21s (0:01:12) =========================
+======================== 60 passed in 65.70s (0:01:05) =========================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_access.py tests/integration/test_features.py tests/integration/test_operations.py tests/integration/test_downloads.py tests/integration/test_outbox.py tests/integration/test_instruments.py tests/integration/test_settings.py
@@ -1184,7 +1184,7 @@ tests/integration/test_settings.py::test_a_bad_or_equal_value_changes_nothing PA
 tests/integration/test_settings.py::test_simultaneous_changes_leave_an_unbroken_history PASSED [ 98%]
 tests/integration/test_settings.py::test_settings_survive_a_restart PASSED [100%]
 
-======================== 76 passed in 61.89s (0:01:01) =========================
+============================= 76 passed in 55.63s ==============================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_scanner.py tests/integration/test_volatility.py tests/integration/test_seasonality_rotation.py tests/integration/test_api.py tests/integration/test_parameter_sets.py tests/integration/test_slippage.py
@@ -1254,7 +1254,7 @@ tests/integration/test_slippage.py::test_a_fitted_strength_is_used_only_after_en
 tests/integration/test_slippage.py::test_paper_fills_never_make_costs_look_smaller PASSED [ 98%]
 tests/integration/test_slippage.py::test_the_same_fill_counts_once_and_never_changes PASSED [100%]
 
-======================== 56 passed in 74.26s (0:01:14) =========================
+======================== 56 passed in 68.01s (0:01:08) =========================
 [exit code 0]
 
 Tests that exist: 1165. Tests that passed: 1165.
