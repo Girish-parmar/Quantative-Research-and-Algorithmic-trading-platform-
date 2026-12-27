@@ -10,13 +10,12 @@ from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from functools import partial
 from itertools import cycle
-from typing import Any, Literal
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import numpy as np
 from httpx import AsyncClient
-from ib_async import IB, BarData, Contract
 from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
@@ -29,11 +28,9 @@ from quantdesk.brokers.adapters.alpaca import AlpacaBroker, read_keys
 from quantdesk.brokers.adapters.ibkr import (
     Contracts,
     IbkrBroker,
+    IbkrGateway,
     Learn,
     forget,
-    paper_gateway,
-    read_account,
-    sign_in,
 )
 from quantdesk.brokers.adapters.simulated import InFile, ShownPrice, SimulatedBroker
 from quantdesk.brokers.errors import ConnectionSettingsError
@@ -121,8 +118,6 @@ _LOGGER = logging.getLogger(__name__)
 _REDIS_SECONDS = 5
 _VOLUME_DAYS = timedelta(days=30)
 _SHORT_BARS = frozenset({Timeframe.M1, Timeframe.M5, Timeframe.M15, Timeframe.M30})
-_PRICE_SEAT, _HISTORY_SEAT = 13, 14
-"""Our numbers at IB Gateway, see `Program`."""
 _NEW_YORK = ZoneInfo("America/New_York")
 _QUARTER = timedelta(days=100)
 _FIRST_DAY = datetime(2000, 1, 1, tzinfo=_NEW_YORK)
@@ -184,36 +179,6 @@ class BrokerLogin:
 
     async def keys(self) -> tuple[str, str]:
         return read_keys(await self.read())
-
-
-class IbkrGateway:
-    """Opens a connection to IB Gateway that only reads."""
-
-    RaiseRequestErrors = True
-
-    def __init__(self, login: BrokerLogin, address: str) -> None:
-        self._login = login
-        self._address = address
-        self._ib: IB | None = None
-        self._turn = asyncio.Lock()
-
-    async def reach(self, seat: int = _PRICE_SEAT) -> IB:
-        ib = IB()
-        await sign_in(ib, paper_gateway(self._address), seat, read_account(await self._login.read()))
-        return ib
-
-    async def reqHistoricalDataAsync(
-        self, contract: Contract, *details: Any, timeout: float
-    ) -> list[BarData]:
-        async with self._turn:
-            if self._ib is None or not self._ib.isConnected():
-                self._ib = await self.reach(_HISTORY_SEAT)
-        ask: Any = self._ib.reqHistoricalDataAsync
-        return list(await ask(contract, *details, timeout=timeout))
-
-    def close(self) -> None:
-        if self._ib is not None:
-            self._ib.disconnect()
 
 
 def _known_secrets(login: Mapping[str, str]) -> Mapping[str, str]:
@@ -1008,7 +973,7 @@ def build_container(
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     login = BrokerLogin(database, secrets, BrokerName.ALPACA)
     ibkr_login = BrokerLogin(database, secrets, BrokerName.IBKR)
-    gateway = IbkrGateway(ibkr_login, settings.brokers.ibkr)
+    gateway = IbkrGateway(ibkr_login.read, settings.brokers.ibkr)
     alpaca = AlpacaHistory(http, login.keys, calendar, clock)
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
     minutes = RecentMinutes(alpaca, instruments, clock)

@@ -18,9 +18,10 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from math import gcd
+from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from ib_async import IB, ComboLeg, Contract, Order, StartupFetch, TagValue, Trade
+from ib_async import IB, BarData, ComboLeg, Contract, Order, StartupFetch, TagValue, Trade
 from ib_async import Fill as Execution
 from ib_async.wrapper import RequestError
 
@@ -52,6 +53,8 @@ _LONGEST_ID = 40
 _MOST_LEGS = 4
 _CUT_OFF, _BACK = {1100, 2110}, {1101, 1102}
 _NO_CONTRACT = 200
+_PRICE_SEAT, _HISTORY_SEAT = 13, 14
+"""Programs that only read, see `Program` in the wiring."""
 _REFUSED = 201
 _IN_USE = 326
 _AT_START = StartupFetch.POSITIONS | StartupFetch.ORDERS_OPEN | StartupFetch.ACCOUNT_UPDATES
@@ -113,6 +116,36 @@ def read_account(login: Mapping[str, str]) -> str:
     if set(login) != {"account"} or not _PAPER_ACCOUNT.fullmatch(account):
         raise ConnectionSettingsError("Give the number of your paper account. It begins with DU.")
     return account
+
+
+class IbkrGateway:
+    """Opens a connection to IB Gateway that only reads."""
+
+    RaiseRequestErrors = True
+
+    def __init__(self, login: Callable[[], Awaitable[Mapping[str, str]]], address: str) -> None:
+        self._login = login
+        self._address = address
+        self._ib: IB | None = None
+        self._turn = asyncio.Lock()
+
+    async def reach(self, seat: int = _PRICE_SEAT) -> IB:
+        ib = IB()
+        await sign_in(ib, paper_gateway(self._address), seat, read_account(await self._login()))
+        return ib
+
+    async def reqHistoricalDataAsync(
+        self, contract: Contract, *details: Any, timeout: float
+    ) -> list[BarData]:
+        async with self._turn:
+            if self._ib is None or not self._ib.isConnected():
+                self._ib = await self.reach(_HISTORY_SEAT)
+        ask: Any = self._ib.reqHistoricalDataAsync
+        return list(await ask(contract, *details, timeout=timeout))
+
+    def close(self) -> None:
+        if self._ib is not None:
+            self._ib.disconnect()
 
 
 class Contracts:

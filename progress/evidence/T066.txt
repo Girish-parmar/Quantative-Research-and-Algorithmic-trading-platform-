@@ -1,4 +1,4 @@
-T066, full backend run in parallel parts. Date: 2026-12-27T10:40:22Z
+T066, full backend run in parallel parts. Date: 2026-12-27T10:58:02Z
 
 $ uv run ruff check --no-cache .
 All checks passed!
@@ -1751,7 +1751,7 @@ tests/unit/volatility/test_reading.py::test_the_table[0.2-1.5-True-Options are c
 tests/unit/volatility/test_reading.py::test_the_table[0.8--1.5-None-It fell, but earnings dates are unknown-None] PASSED [ 99%]
 tests/unit/volatility/test_reading.py::test_the_limits_can_be_changed PASSED [100%]
 
-======================= 1721 passed, 2 skipped in 48.96s =======================
+======================= 1721 passed, 2 skipped in 47.54s =======================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_trader.py tests/integration/test_strategies.py tests/integration/test_instruments.py tests/integration/test_notifications.py tests/integration/test_settings.py
@@ -1816,7 +1816,7 @@ tests/integration/test_settings.py::test_a_bad_or_equal_value_changes_nothing PA
 tests/integration/test_settings.py::test_simultaneous_changes_leave_an_unbroken_history PASSED [ 98%]
 tests/integration/test_settings.py::test_settings_survive_a_restart PASSED [100%]
 
-======================== 51 passed in 164.34s (0:02:44) ========================
+======================== 51 passed in 155.24s (0:02:35) ========================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_permissions.py tests/integration/test_emergency.py tests/integration/test_migrations.py tests/integration/test_operations.py tests/integration/test_api.py tests/integration/test_history.py tests/integration/test_market_events.py tests/integration/test_brokers.py tests/integration/test_slippage.py
@@ -2025,7 +2025,7 @@ tests/integration/test_slippage.py::test_a_fitted_strength_is_used_only_after_en
 tests/integration/test_slippage.py::test_paper_fills_never_make_costs_look_smaller PASSED [ 99%]
 tests/integration/test_slippage.py::test_the_same_fill_counts_once_and_never_changes PASSED [100%]
 
-======================= 195 passed in 129.83s (0:02:09) ========================
+======================= 195 passed in 123.77s (0:02:03) ========================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_options_analytics.py tests/integration/test_features.py tests/integration/test_indicators.py tests/integration/test_seasonality_rotation.py tests/integration/test_users.py tests/integration/test_livedata.py tests/integration/test_parameter_sets.py tests/integration/test_risk.py tests/integration/test_alpaca_account.py tests/integration/test_portfolio.py
@@ -2121,7 +2121,7 @@ tests/integration/test_portfolio.py::test_corrections_and_interest_and_money_for
 tests/integration/test_portfolio.py::test_the_newest_price_gives_the_value PASSED [ 98%]
 tests/integration/test_portfolio.py::test_the_routes PASSED              [100%]
 
-======================== 82 passed in 97.35s (0:01:37) =========================
+======================== 82 passed in 93.09s (0:01:33) =========================
 [exit code 0]
 
 $ uv run pytest -v tests/integration/test_access.py tests/integration/test_scanner.py tests/integration/test_volatility.py tests/integration/test_orders.py tests/integration/test_backups.py tests/integration/test_downloads.py tests/integration/test_outbox.py tests/integration/test_ibkr_account.py tests/integration/test_performance.py tests/integration/test_redis_bus.py
@@ -2232,7 +2232,7 @@ tests/integration/test_redis_bus.py::test_unfinished_work_is_not_taken_from_a_ha
 tests/integration/test_redis_bus.py::test_a_broken_message_is_reported_and_kept PASSED [ 98%]
 tests/integration/test_redis_bus.py::test_the_bus_recovers_when_redis_lost_its_data PASSED [100%]
 
-======================== 97 passed in 112.15s (0:01:52) ========================
+======================== 97 passed in 108.19s (0:01:48) ========================
 [exit code 0]
 
 Tests that exist: 2148. Tests that passed: 2146. Skipped: 2 (optional, or not for this broker).

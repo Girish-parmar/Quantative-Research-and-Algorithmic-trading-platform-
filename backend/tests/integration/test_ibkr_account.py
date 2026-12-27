@@ -23,6 +23,7 @@ from quantdesk.apps.marketdata import live_prices
 from quantdesk.apps.trader import Trader
 from quantdesk.apps.watchdog import Prices, make_watchdog
 from quantdesk.apps.wiring import Container, Program, build_container
+from quantdesk.brokers.adapters import ibkr
 from quantdesk.brokers.adapters.ibkr import IbkrBroker
 from quantdesk.brokers.models import BrokerName
 from quantdesk.core.clock import SimulatedClock
@@ -88,7 +89,7 @@ async def house(
         return IbkrBroker(*given, **named, make=gateway.make)
 
     monkeypatch.setattr(wiring, "IbkrBroker", make)
-    monkeypatch.setattr(wiring, "IB", gateway.make)
+    monkeypatch.setattr(ibkr, "IB", gateway.make)
     account = (await container.portfolio.open_account("IB paper", Mode.PAPER, by=OWNER)).id
     await container.portfolio.deposit(account, D(100_000), Details(NOW, "start", "t"))
     start = clock.now() - timedelta(days=4000)

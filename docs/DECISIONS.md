@@ -206,6 +206,7 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-198 | 2026-12-27 | T066 | No part has a price more than 1% worse than at the start, unless the strategy sets `price_limit_pct`, at most 5% (my choices). Beyond it nothing is sent, until the time is over. What is not filled then is cancelled. | This is the price and time limit of the task. |
 | D-199 | 2026-12-27 | T066 | Limit chase begins in the middle between bid and ask. A tranche follows only if the one before was filled completely. VWAP uses the usual volume of the last 30 days from your saved bars of 30 minutes or less, and does not start without at least 5 days of them. It is not offered for options. | The documents name the methods but do not describe them, so these are my definitions. |
 | D-200 | 2026-12-27 | T066 | The rules run every 5 seconds, so a chase with a shorter pause still waits about 5 to 10 seconds between two orders. | The old order must have ended before the next one is sent. |
+| D-201 | 2026-12-27 | T066 | The connection class for prices and history of Interactive Brokers moved from the wiring into the adapter. | The rule allows broker libraries only in adapters. The audit check found it after the T065 commit. |
 
 ## Library licences
 
