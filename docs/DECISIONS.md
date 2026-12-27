@@ -106,6 +106,9 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-098 | 2026-12-27 | T045 | Prices may be at most one finished bar old; the answer is then marked as delayed. Raw prices from before a split are left out. | The same rule as in the other analytics. |
 | D-099 | 2026-12-27 | T045 | Slow measures are read last, and only where they can still change the answer. Results are not stored: the same scan with the same `as_of` can be run again. | It saves time without changing any answer. |
 | D-100 | 2026-12-27 | T045 | History, instruments and market events each got one function that answers for many instruments at once. Tests compare them with the single ones, value by value. | One by one, 500 instruments took over 10 seconds. The prices in both ways are exactly the same numbers. |
+| D-101 | 2026-12-27 | T050 | Sizing gives whole shares or contracts, rounded down. Any missing or impossible number gives zero with a reason. | A guess could make an order too large. |
+| D-102 | 2026-12-27 | T050 | Highest settings: volatility target 50%, risk per trade 5%, Kelly fraction 0.5 and cap 50% of equity *(my choice)*. Kelly needs 30 closed trades, the number in `gates.toml`. | Larger values are more often a typing mistake than a plan. The owner's own limits come on top and are stricter. |
+| D-103 | 2026-12-27 | T050 | A short sale is sized as if it cost its full value in cash. | It is stricter than the broker, and simple to check. |
 
 ## Library licences
 
