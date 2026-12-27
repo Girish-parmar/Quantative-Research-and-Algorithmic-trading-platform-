@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 import quantdesk
-from quantdesk.apps.wiring import Container, build_container
+from quantdesk.apps.wiring import Container, Program, build_container
 from quantdesk.core.config import settings_from_environment
 from quantdesk.core.database import OutboxPublisher
 from quantdesk.core.errors import ErrorCode, SystemProblem
@@ -110,11 +110,11 @@ async def run(container: Container, jobs: Iterable[Job], name: str) -> None:
         await container.close()
 
 
-def prepare() -> Container:
+def prepare(program: Program = Program.OTHER) -> Container:
     """The same beginning for every background process."""
     settings = settings_from_environment(os.environ)
     configure_logging(settings.logging.level, code_version=quantdesk.__version__, mode=settings.trading.mode)
-    container = build_container(settings)
+    container = build_container(settings, program=program)
     logging.getLogger().addHandler(container.operations.collector)
     return container
 

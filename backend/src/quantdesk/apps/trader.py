@@ -14,7 +14,7 @@ from typing import Any
 from uuid import UUID
 
 from quantdesk.apps.scheduler import Job, common_jobs, prepare, run
-from quantdesk.apps.wiring import Container
+from quantdesk.apps.wiring import Container, Program
 from quantdesk.brokers.adapters.simulated import SimulatedBroker
 from quantdesk.brokers.ports import BrokerPort
 from quantdesk.core.domain import Quote
@@ -206,7 +206,7 @@ async def supervise(container: Container) -> None:
 
 def main(arguments: list[str]) -> None:
     accounts = [UUID(item) for item in arguments]
-    container = prepare()
+    container = prepare(Program.TRADER if accounts else Program.OTHER)
     asyncio.run(trade(container, accounts[0]) if accounts else supervise(container))
 
 

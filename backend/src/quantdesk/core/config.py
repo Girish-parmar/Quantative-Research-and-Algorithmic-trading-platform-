@@ -120,9 +120,11 @@ class HistorySettings(_Section):
 class BrokerSettings(_Section):
     directory: Path
     alpaca: str
+    ibkr: str
 
 
 class LivePriceSettings(_Section):
+    source: Literal["alpaca", "ibkr"]
     stock_feed: Literal["iex", "sip"]
     option_feed: Literal["indicative", "opra"]
 

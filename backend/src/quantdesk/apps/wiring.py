@@ -7,12 +7,16 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Literal
+from enum import StrEnum
+from functools import partial
+from itertools import cycle
+from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import numpy as np
 from httpx import AsyncClient
+from ib_async import IB, BarData, Contract
 from pydantic import SecretStr
 from redis.asyncio import Redis
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,6 +26,15 @@ from quantdesk.access.crypto import SecretBox
 from quantdesk.access.models import AccountStatus, Role
 from quantdesk.access.service import AccessService, SecretStore
 from quantdesk.brokers.adapters.alpaca import AlpacaBroker, read_keys
+from quantdesk.brokers.adapters.ibkr import (
+    Contracts,
+    IbkrBroker,
+    Learn,
+    forget,
+    paper_gateway,
+    read_account,
+    sign_in,
+)
 from quantdesk.brokers.adapters.simulated import InFile, ShownPrice, SimulatedBroker
 from quantdesk.brokers.errors import ConnectionSettingsError
 from quantdesk.brokers.models import BrokerName
@@ -47,6 +60,7 @@ from quantdesk.features.service import FeatureService
 from quantdesk.history.models import Adjustment, Columns
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory
+from quantdesk.history.providers.ibkr import IbkrHistory
 from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
 from quantdesk.indicators.models import Bars
@@ -60,6 +74,7 @@ from quantdesk.livedata.aggregator import LIVE_TIMEFRAMES
 from quantdesk.livedata.models import LivePrice, PriceStatus
 from quantdesk.livedata.ports import PriceSource
 from quantdesk.livedata.providers.alpaca import AlpacaPrices, OptionPrice
+from quantdesk.livedata.providers.ibkr import IbkrPrices
 from quantdesk.livedata.service import LiveDataService
 from quantdesk.market_events.models import EventKind
 from quantdesk.market_events.ports import EventReader
@@ -103,6 +118,8 @@ from quantdesk.volatility.service import VolatilityService
 
 _LOGGER = logging.getLogger(__name__)
 _REDIS_SECONDS = 5
+_PRICE_SEAT, _HISTORY_SEAT = 13, 14
+"""Our numbers at IB Gateway, see `Program`."""
 _NEW_YORK = ZoneInfo("America/New_York")
 _QUARTER = timedelta(days=100)
 _FIRST_DAY = datetime(2000, 1, 1, tzinfo=_NEW_YORK)
@@ -139,27 +156,61 @@ def _owners(access: AccessService) -> Recipients:
     return owners
 
 
-class AlpacaLogin:
-    """The keys of the connected paper account also give prices. They are read each time."""
+class BrokerLogin:
+    """The login of the connected paper account also gives prices. It is read each time."""
 
-    def __init__(self, database: Database, secrets: SecretStore) -> None:
+    def __init__(self, database: Database, secrets: SecretStore, broker: BrokerName) -> None:
         self._database = database
         self._secrets = secrets
+        self._broker = broker
 
     async def account(self) -> UUID | None:
         async with self._database.transaction() as session:
             found = await BrokerRepository(session).all()
-        return next((c.account_id for c in found if c.broker is BrokerName.ALPACA and not c.locked), None)
+        return next((c.account_id for c in found if c.broker is self._broker and not c.locked), None)
 
-    async def keys(self) -> tuple[str, str]:
+    async def read(self) -> Mapping[str, str]:
         account_id = await self.account()
         if account_id is None:
             raise BrokerError(
-                "There are no Alpaca keys yet.",
-                action="Connect your Alpaca paper account first.",
+                f"There are no keys and no login for {self._broker} yet.",
+                action="Connect your paper account first.",
                 code=ErrorCode.BROKER_LOGIN_NEEDED,
             )
-        return read_keys(_known_secrets(json.loads(await self._secrets.read(label(account_id)))))
+        return _known_secrets(json.loads(await self._secrets.read(label(account_id))))
+
+    async def keys(self) -> tuple[str, str]:
+        return read_keys(await self.read())
+
+
+class IbkrGateway:
+    """Opens a connection to IB Gateway that only reads."""
+
+    RaiseRequestErrors = True
+
+    def __init__(self, login: BrokerLogin, address: str) -> None:
+        self._login = login
+        self._address = address
+        self._ib: IB | None = None
+        self._turn = asyncio.Lock()
+
+    async def reach(self, seat: int = _PRICE_SEAT) -> IB:
+        ib = IB()
+        await sign_in(ib, paper_gateway(self._address), seat, read_account(await self._login.read()))
+        return ib
+
+    async def reqHistoricalDataAsync(
+        self, contract: Contract, *details: Any, timeout: float
+    ) -> list[BarData]:
+        async with self._turn:
+            if self._ib is None or not self._ib.isConnected():
+                self._ib = await self.reach(_HISTORY_SEAT)
+        ask: Any = self._ib.reqHistoricalDataAsync
+        return list(await ask(contract, *details, timeout=timeout))
+
+    def close(self) -> None:
+        if self._ib is not None:
+            self._ib.disconnect()
 
 
 def _known_secrets(login: Mapping[str, str]) -> Mapping[str, str]:
@@ -425,7 +476,7 @@ class LiveOptions:
     def __init__(
         self,
         prices: AlpacaPrices,
-        login: AlpacaLogin,
+        login: BrokerLogin,
         instruments: InstrumentService,
         livedata: LiveDataService,
         max_age: timedelta,
@@ -778,11 +829,33 @@ SOURCES = {
     BrokerName.IBKR: Source.IBKR,
 }
 """Whose names each broker uses."""
+
+
+class Program(StrEnum):
+    """Each program needs its own number at IB Gateway. Only the one that sent an order can cancel it."""
+
+    TRADER = "trader"
+    WATCHDOG = "watchdog"
+    OTHER = "other"
+
+    def seat(self) -> int:
+        """Always the same for those that send orders, also after a new start."""
+        return {"trader": 11, "watchdog": 12}.get(self) or next(_FREE_SEATS)
+
+
+_FREE_SEATS = cycle(range(40, 60))
+
+
 type BookOf = Callable[[Source], InstrumentBook]
 
 
 def broker_builders(
-    settings: Settings, clock: Clock, book_of: BookOf, terms: UsualCosts
+    settings: Settings,
+    clock: Clock,
+    book_of: BookOf,
+    terms: UsualCosts,
+    program: Program,
+    learn: Learn = forget,
 ) -> dict[BrokerName, Builder]:
     """The trader and the watchdog each make their own connections with them."""
 
@@ -790,9 +863,16 @@ def broker_builders(
         names = book_of(Source.ALPACA)
         return AlpacaBroker(account_id, _known_secrets(login), clock, names, address=settings.brokers.alpaca)
 
+    async def ibkr(account_id: UUID, login: Mapping[str, str]) -> BrokerPort:
+        names, address = book_of(Source.IBKR), settings.brokers.ibkr
+        return IbkrBroker(
+            account_id, login, clock, names, address=address, client_id=program.seat(), learn=learn
+        )
+
     return {
         BrokerName.SIMULATED: _simulated(settings, clock, book_of(Source.OWN), terms),
         BrokerName.ALPACA: alpaca,
+        BrokerName.IBKR: ibkr,
     }
 
 
@@ -834,8 +914,9 @@ class Container:
     costs: CostService
     slippage: SlippageService
     price_source: PriceSource
-    alpaca_login: AlpacaLogin
+    price_login: BrokerLogin
     """Without it there are no live prices, and every price is missing."""
+    gateway: IbkrGateway
     http: AsyncClient
     parameters: ParameterService
     indicators: IndicatorService
@@ -856,12 +937,15 @@ class Container:
 
     async def close(self) -> None:
         await self.brokers.close()
+        self.gateway.close()
         await self.http.aclose()
         await self.redis.aclose()
         await self.database.close()
 
 
-def build_container(settings: Settings, clock: Clock | None = None) -> Container:
+def build_container(
+    settings: Settings, clock: Clock | None = None, program: Program = Program.OTHER
+) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
     redis = _connect_redis(settings.redis)
@@ -892,12 +976,15 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         EntrySize(settings.order_limits),
     )
     secrets, http = SecretStore(database, clock, box), AsyncClient()
-    login = AlpacaLogin(database, secrets)
-    # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
+    login = BrokerLogin(database, secrets, BrokerName.ALPACA)
+    ibkr_login = BrokerLogin(database, secrets, BrokerName.IBKR)
+    gateway = IbkrGateway(ibkr_login, settings.brokers.ibkr)
     alpaca = AlpacaHistory(http, login.keys, calendar, clock)
     max_price_age = timedelta(seconds=settings.order_limits.max_price_age_seconds)
     minutes = RecentMinutes(alpaca, instruments, clock)
     livedata = LiveDataService(database, clock, calendar, max_price_age, minutes)
+    learn, ibkr_names = partial(instruments.add_name, Source.IBKR), Names(instruments, Source.IBKR, clock)
+    from_ibkr = settings.live_prices.source == "ibkr"
     prices = AlpacaPrices(
         http,
         login.keys,
@@ -921,7 +1008,12 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         clock,
         secrets,
         broker_builders(
-            settings, clock, lambda source: Names(instruments, source, clock), UsualCosts(costs, daily)
+            settings,
+            clock,
+            lambda source: Names(instruments, source, clock),
+            UsualCosts(costs, daily),
+            program,
+            learn,
         ),
     )
     risk = RiskService(
@@ -986,13 +1078,27 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         calendar=calendar,
         market_events=market_events,
         history=history,
-        downloads=Downloads(database, clock, instruments, history, {"alpaca": alpaca}),
+        downloads=Downloads(
+            database,
+            clock,
+            instruments,
+            history,
+            {"alpaca": alpaca, "ibkr": IbkrHistory(gateway, calendar, clock)},
+        ),
         max_price_age=max_price_age,
         livedata=livedata,
         costs=costs,
         slippage=slippage,
-        price_source=prices,
-        alpaca_login=login,
+        price_source=IbkrPrices(
+            gateway.reach,
+            Contracts(ibkr_names, learn),
+            ibkr_names,
+            clock,
+        )
+        if from_ibkr
+        else prices,
+        price_login=ibkr_login if from_ibkr else login,
+        gateway=gateway,
         http=http,
         parameters=ParameterService(database, clock),
         volatility=volatility,

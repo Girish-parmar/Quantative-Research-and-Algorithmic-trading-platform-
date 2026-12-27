@@ -249,6 +249,9 @@ class BrokerContract:
         await bench.quote(ACME, "100", "101")
         with pytest.raises(BrokerRejectedError):
             await bench.broker.reduce_position(ACCOUNT, OTHER.id, D(5), D(100), "qd-none")
+        (held,) = await bench.broker.positions(ACCOUNT)
+        assert held.price is not None, "Without a price the watchdog cannot close it."
+        assert D(100) <= held.price <= D(101)
         await bench.broker.reduce_position(ACCOUNT, ACME.id, D(6), D(105), "qd-less")
         (waiting,) = await bench.broker.open_orders(ACCOUNT)
         assert (waiting.legs[0].side, waiting.legs[0].quantity) == (Side.SELL, D(6))

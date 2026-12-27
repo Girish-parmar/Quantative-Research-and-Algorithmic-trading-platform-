@@ -52,8 +52,10 @@ directory = "data/history"    # originals and checked bars; every file is protec
 directory = "data/brokers"    # the books of the simulated broker, apart from the database
 
 alpaca = "https://paper-api.alpaca.markets"   # every other address is refused
+ibkr = "127.0.0.1:4002"       # IB Gateway, paper. Only the paper ports 4002 and 7497 (TWS) are accepted
 
-[live_prices]                 # what your Alpaca data plan includes
+[live_prices]                 # what your data plan includes
+source = "alpaca"             # or "ibkr". Futures only have prices with "ibkr"
 stock_feed = "iex"            # free: one exchange. "sip" is the whole market and costs money
 option_feed = "indicative"    # free: changed prices, good only for paper. "opra" costs money
 

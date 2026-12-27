@@ -17,8 +17,8 @@ def marketdata_jobs(container: Container) -> list[Job]:
 
 
 async def live_prices(container: Container) -> None:
-    """Prices come from the connected Alpaca account. Until there is one, this waits."""
-    if await container.alpaca_login.account() is not None:
+    """Prices come from the connected paper account. Until there is one, this waits."""
+    if await container.price_login.account() is not None:
         await container.livedata.run(container.price_source)
 
 

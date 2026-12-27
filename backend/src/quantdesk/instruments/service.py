@@ -45,6 +45,19 @@ class InstrumentService:
         names = {**symbols, Source.OWN: item.symbol}
         await SymbolMap(session).add(item.id, names, item.valid_from, item.valid_to)
 
+    async def add_name(self, source: Source, instrument_id: UUID, symbol: str) -> None:
+        """A name that a source always had, and that we did not know yet. Twice the same does no harm."""
+        async with self._change() as session:
+            row = await self._row(session, instrument_id, lock=True)
+            names = SymbolMap(session)
+            try:
+                if await names.symbol(instrument_id, source, row.valid_from) == symbol:
+                    return
+            except InstrumentNotFoundError:
+                await names.add(instrument_id, {source: symbol}, row.valid_from, row.valid_to)
+                return
+        raise InstrumentError("This source has another name for this instrument already.")
+
     async def rename(
         self, instrument_id: UUID, symbol: str, symbols: Mapping[Source, str], when: datetime
     ) -> None:

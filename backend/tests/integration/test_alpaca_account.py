@@ -166,7 +166,7 @@ async def test_connecting_in_the_app_shows_no_keys(house: House, caplog: pytest.
 
 async def test_prices_use_the_keys_of_the_connected_account(house: House) -> None:
     box = house.container
-    assert await box.alpaca_login.keys() == (KEYS["key"], KEYS["secret"])
+    assert await box.price_login.keys() == (KEYS["key"], KEYS["secret"])
     used: list[Any] = []
 
     async def run(source: Any) -> None:
@@ -178,8 +178,8 @@ async def test_prices_use_the_keys_of_the_connected_account(house: House) -> Non
     await box.brokers.lock(house.account)
     await live_prices(box)
     assert len(used) == 1
-    with pytest.raises(BrokerError, match="no Alpaca keys"):
-        await box.alpaca_login.keys()
+    with pytest.raises(BrokerError, match="no login for alpaca"):
+        await box.price_login.keys()
 
 
 # ---- options ----

@@ -3,6 +3,9 @@
 # Every port is open to this computer only, never to the network.
 name: quantdesk
 
+x-this-computer: &this-computer
+  - "host.docker.internal:host-gateway"
+
 x-backend-environment: &backend-environment
   QUANTDESK_CONFIG_FILE: /config/default.toml
   QUANTDESK__DATABASE__HOST: postgres
@@ -12,6 +15,8 @@ x-backend-environment: &backend-environment
   QUANTDESK__REDIS__HOST: redis
   QUANTDESK__HISTORY__DIRECTORY: /history
   QUANTDESK__BROKERS__DIRECTORY: /brokers
+  # IB Gateway runs on this computer, outside of the containers.
+  QUANTDESK__BROKERS__IBKR: ${IBKR_GATEWAY:-host.docker.internal:4002}
   QUANTDESK__EMERGENCY__DIRECTORY: /emergency
   QUANTDESK__API__HOST: 0.0.0.0   # inside the container only; see the ports of api
   # Optional alerts. Add these names to .env to use them; the addresses are chosen in the settings.
@@ -68,6 +73,7 @@ services:
     build: *backend-build
     command: ["python", "-m", "quantdesk.apps.api"]
     environment: *backend-environment
+    extra_hosts: *this-computer
     volumes: ["../config:/config:ro", "history:/history", "brokers:/brokers", "emergency:/emergency:ro"]
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     depends_on:
@@ -100,6 +106,7 @@ services:
     build: *backend-build
     command: ["python", "-m", "quantdesk.apps.marketdata"]
     environment: *backend-environment
+    extra_hosts: *this-computer
     volumes: ["../config:/config:ro"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -111,6 +118,7 @@ services:
     build: *backend-build
     command: ["python", "-m", "quantdesk.apps.trader"]
     environment: *backend-environment
+    extra_hosts: *this-computer
     volumes: ["../config:/config:ro", "history:/history:ro", "brokers:/brokers", "emergency:/emergency:ro"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -124,6 +132,7 @@ services:
     build: *backend-build
     command: ["python", "-m", "quantdesk.apps.watchdog"]
     environment: *backend-environment
+    extra_hosts: *this-computer
     volumes: ["../config:/config:ro", "history:/history:ro", "brokers:/brokers", "emergency:/emergency"]
     restart: unless-stopped
 

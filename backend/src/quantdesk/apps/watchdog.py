@@ -26,7 +26,7 @@ from quantdesk.access.crypto import SecretBox
 from quantdesk.access.errors import SecretUnreadableError
 from quantdesk.apps.scheduler import Job, common_jobs, prepare, run
 from quantdesk.apps.trader import name_of, show_prices
-from quantdesk.apps.wiring import SOURCES, Alerts, Container, UsualCosts, broker_builders
+from quantdesk.apps.wiring import SOURCES, Alerts, Container, Program, UsualCosts, broker_builders
 from quantdesk.brokers.adapters.simulated import ShownPrice
 from quantdesk.brokers.models import BrokerName, Connection
 from quantdesk.brokers.ports import BrokerPort
@@ -231,7 +231,7 @@ class Prices:
     async def reach(self, known: Known) -> BrokerPort:
         box = self._container
         builders = broker_builders(
-            box.settings, box.clock, lambda _: known.book, SafeCosts(box.costs, box.daily)
+            box.settings, box.clock, lambda _: known.book, SafeCosts(box.costs, box.daily), Program.WATCHDOG
         )
         broker = await builders[BrokerName(known.broker)](known.account_id, known.login)
         self._brokers[known.account_id] = broker

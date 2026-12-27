@@ -212,5 +212,13 @@ async def test_downloads_through_the_web(container: Container) -> None:
         (job,) = (await client.get("/api/v1/data/downloads")).json()
         assert job["state"] == "failed"
         assert "keys" in job["problem"]
-        reply = await client.post("/api/v1/data/downloads", json=body | {"source": "ibkr"})
+        reply = await client.post("/api/v1/data/downloads", json=body | {"source": "nobody"})
         assert reply.status_code == 422
+        reply = await client.post("/api/v1/data/downloads", json=body | {"source": "ibkr"})
+        assert reply.status_code == 200, reply.text
+        await container.downloads.run_next()
+        found = (await client.get("/api/v1/data/downloads")).json()
+        (other,) = [item for item in found if item["id"] == reply.json()["id"]]
+        assert other["state"] == "failed"
+        assert other["problem"]
+        print(other["problem"])
