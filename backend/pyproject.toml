@@ -20,10 +20,21 @@ dependencies = [
     "redis==8.2.1",
     "scikit-learn==1.10.0",
     "sqlalchemy[asyncio]==2.1.10",
+    "torch==2.16.0+cpu; sys_platform != 'darwin'",
+    "torch==2.16.0; sys_platform == 'darwin'",
     "tzdata==2026.6",
     "uvicorn[standard]==0.58.0",
     "websockets==17.4",
 ]
+
+# Without this, the Linux version brings several gigabytes for graphics cards.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [build-system]
 requires = ["hatchling==1.33.0"]

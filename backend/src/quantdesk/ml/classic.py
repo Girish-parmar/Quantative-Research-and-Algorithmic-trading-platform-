@@ -3,8 +3,6 @@
 from typing import Any, Protocol
 
 import numpy as np
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
-from sklearn.linear_model import LogisticRegression
 
 from quantdesk.ml.errors import ModelInputError
 from quantdesk.ml.models import Array, Method, Numbers
@@ -21,6 +19,10 @@ class Library(Protocol):
 
 
 def library_model(method: Method, seed: int) -> Library:
+    # Loaded only here, because the other processes only read the numbers and never learn.
+    from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+    from sklearn.linear_model import LogisticRegression
+
     model: Library
     if method is Method.LOGISTIC:
         model = LogisticRegression(alpha=10.0)

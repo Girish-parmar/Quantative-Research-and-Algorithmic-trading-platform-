@@ -23,6 +23,17 @@ class Method(StrEnum):
     LOGISTIC = "logistic"
     FOREST = "forest"
     BOOSTING = "boosting"
+    FORWARD = "forward"
+    LSTM = "lstm"
+    TRANSFORMER = "transformer"
+
+
+CLASSIC = (Method.LOGISTIC, Method.FOREST, Method.BOOSTING)
+NETWORKS = frozenset({Method.FORWARD, Method.LSTM, Method.TRANSFORMER})
+SEEDS = 5
+"""A network depends on where it starts, so each one learns five times."""
+WINDOW = 20
+"""How many days a network sees (my choice)."""
 
 
 class RunState(StrEnum):
@@ -43,7 +54,7 @@ class Wish:
     features: tuple[FeatureSpec, ...]
     label: LabelSpec
     methods: tuple[Method, ...]
-    """The dummy is always added."""
+    """The dummy is always added. With a network the classic models are added too."""
     parts: int = 4
     """The later half of the days is divided into so many tests. Before each one the model learns again."""
     seed: int = 1
@@ -56,6 +67,7 @@ class Samples:
     """One row for each instrument and day, in time order."""
 
     x: Array
+    """Rows, days and features. The last day is the newest one. Classic models see only that."""
     y: Array
     begins: Array
     """When the features were known, in seconds."""
@@ -98,6 +110,11 @@ class MethodLine:
     sureness: float | None
     """The same in standard errors. Days that share a part of their answer do not count twice."""
     passed: bool
+    seeds: tuple[Score, ...] = ()
+    """For a network: the score of each start. All of them are used together."""
+    rival: Method | None = None
+    """For a network: the best classic model. A network that is not better than this one is not used."""
+    rival_sureness: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

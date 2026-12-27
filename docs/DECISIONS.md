@@ -244,6 +244,10 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-236 | 2026-12-27 | T080 | Every different wish and method on the same instruments and days is an attempt, also with another seed and also if it failed. | "Count every trial, including failed ones." |
 | D-237 | 2026-12-27 | T080 | No model learns from the last 365 days. | They belong to the final test of the strategy that uses the model. |
 | D-238 | 2026-12-27 | T080 | Models use daily bars with adjusted prices, at most 50 instruments and 100,000 rows, and small careful settings that cannot be chosen (my choices). A feature that the leak check finds suspicious stops the run. | Fewer settings are fewer attempts. Raw prices jump at a split. |
+| D-239 | 2026-12-27 | T081 | PyTorch 2.16.0 in its version for normal processors (open licences, https://pypi.org/project/torch/ read on 2026-12-27; from https://download.pytorch.org/whl/cpu). It needs about 0.8 GB of disk in the container image. Only the process that learns or uses a network loads it. | The usual version brings several gigabytes for graphics cards that are not there. |
+| D-240 | 2026-12-27 | T081 | A network learns five times from different starts. All five are reported, their average mistake decides, and their average answer is used. | One lucky start must not decide. |
+| D-241 | 2026-12-27 | T081 | The classic models are always added beside a network, and they count as attempts. A network is only used if it is better than the dummy and better than the best classic model, each by the needed standard errors. | "It must beat classic models to continue." |
+| D-242 | 2026-12-27 | T081 | Networks are small (16 units), see 20 days, and stop when the last fifth of their learning days is no longer answered better (my choices). They begin with the answer of the dummy, so without a pattern that is what stays. | Few days and much noise. |
 
 ## Library licences
 

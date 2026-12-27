@@ -5,15 +5,16 @@ A model never sees the prices of the last year. They belong to the final test of
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
+from itertools import pairwise
+from math import sqrt
 from statistics import NormalDist
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from sklearn.metrics import roc_auc_score
 
 from quantdesk.core.clock import Clock
 from quantdesk.core.config import ValidationMarks
@@ -27,6 +28,10 @@ from quantdesk.ml.classic import chances, learn
 from quantdesk.ml.errors import LeakError, ModelInputError
 from quantdesk.ml.labels import answers
 from quantdesk.ml.models import (
+    CLASSIC,
+    NETWORKS,
+    SEEDS,
+    WINDOW,
     Array,
     Method,
     MethodLine,
@@ -50,6 +55,7 @@ MOST_FEATURES = 50
 MOST_PARTS = 10
 """All five are my choices."""
 _LOGGER = logging.getLogger(__name__)
+_TINY = 1e-12
 _NEW_YORK = ZoneInfo("America/New_York")
 
 type Tell = Callable[[float], Awaitable[None]]
@@ -90,7 +96,9 @@ def advantage(gains: Array, shared: int) -> tuple[float, float]:
     spread = float(line @ line) / count
     for lag in range(1, min(shared, count - 1) + 1):
         spread += 2 * (1 - lag / (shared + 1)) * float(line[lag:] @ line[:-lag]) / count
-    return mean, mean / np.sqrt(spread / count) if spread > 0 else 0.0
+    if abs(mean) < _TINY or spread <= 0:
+        return mean, 0.0  # a rounding error is no gain, however regular it is
+    return mean, mean / sqrt(spread / count)
 
 
 def losses(chance: Array, y: Array) -> Array:
@@ -99,8 +107,18 @@ def losses(chance: Array, y: Array) -> Array:
     return found
 
 
+def order(chance: Array, y: Array) -> float | None:
+    """How often a row that went up got a higher chance than one that did not (AUC). Equal ones count half."""
+    up, down = np.sort(chance[y == 1]), chance[y == 0]
+    if not len(up) or not len(down):
+        return None
+    above = len(up) - np.searchsorted(up, down, "right")
+    same = np.searchsorted(up, down, "right") - np.searchsorted(up, down, "left")
+    return float((above + same / 2).sum() / (len(up) * len(down)))
+
+
 def score(chance: Array, y: Array) -> Score:
-    auc = float(roc_auc_score(y, chance)) if len(np.unique(y)) == 2 else None
+    auc = order(chance, y)
     right = float(((chance > 0.5) == (y == 1)).mean())
     return Score(float(losses(chance, y).mean()), float(((chance - y) ** 2).mean()), auc, right)
 
@@ -113,33 +131,61 @@ def by_day(begins: Array, values: Array) -> Array:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Tested:
-    """What one method said about all test rows, part after part."""
+class Said:
+    """What one method said about all test rows, part after part. One line for each seed."""
 
     method: Method
     parts: list[Array]
 
 
 def judge(
-    samples: Samples, tests: Sequence[Places], said: Sequence[Tested], shared: int, needed: float
+    samples: Samples, tests: Sequence[Places], said: Sequence[Said], shared: int, needed: float
 ) -> tuple[MethodLine, ...]:
     """`said` begins with the dummy."""
     rows = np.concatenate(tests)
     y, begins = samples.y[rows], samples.begins[rows]
-    lines = []
+    lines: list[MethodLine] = []
+    lost = {one.method: _lost(one, y) for one in said}
     for one in said:
-        chance = np.concatenate(one.parts)
-        better = sure = None
-        if one.method is not Method.DUMMY:
-            gains = losses(np.concatenate(said[0].parts), y) - losses(chance, y)
-            better, sure = advantage(by_day(begins, gains), shared)
-        parts = tuple(score(part, samples.y[test]) for part, test in zip(one.parts, tests, strict=True))
-        passed = sure is not None and sure >= needed
+        chance = np.concatenate([part.mean(axis=0) for part in one.parts])
+        parts = tuple(
+            score(part.mean(axis=0), samples.y[test]) for part, test in zip(one.parts, tests, strict=True)
+        )
         # The dummy says another number in each part, so the parts cannot be put in one order.
         known = [part.auc for part in parts if part.auc is not None]
         whole = replace(score(chance, y), auc=sum(known) / len(known) if known else None)
-        lines.append(MethodLine(one.method, whole, parts, better, sure, passed))
+        if one.method is Method.DUMMY:
+            lines.append(MethodLine(one.method, whole, parts, None, None, passed=False))
+            continue
+        better, sure = advantage(by_day(begins, lost[Method.DUMMY] - lost[one.method]), shared)
+        line = MethodLine(one.method, whole, parts, better, sure, sure >= needed)
+        if one.method in NETWORKS:
+            line = _against_classic(line, one, y, begins, lost, lines, shared, needed)
+        lines.append(line)
     return tuple(lines)
+
+
+def _lost(one: Said, y: Array) -> Array:
+    """For each row. For several seeds it is their average mistake, so a lucky one cannot hide the others."""
+    found: Array = np.concatenate([losses(part, y_part) for part, y_part in _with_answers(one, y)], axis=1)
+    return found.mean(axis=0)
+
+
+def _with_answers(one: Said, y: Array) -> Iterator[tuple[Array, Array]]:
+    edges = np.cumsum([0, *(part.shape[1] for part in one.parts)])
+    for part, (first, last) in zip(one.parts, pairwise(edges), strict=True):
+        yield part, y[first:last]
+
+
+def _against_classic(
+    line: MethodLine, one: Said, y: Array, begins: Array, lost: Mapping[Method, Array],
+    before: Sequence[MethodLine], shared: int, needed: float,
+) -> MethodLine:  # fmt: skip
+    """The classic model that was the best on the same days is the rival."""
+    rival = min((x for x in before if x.method in CLASSIC), key=lambda x: x.score.log_loss).method
+    _, sure = advantage(by_day(begins, lost[rival] - lost[one.method]), shared)
+    seeds = tuple(score(np.concatenate(each), y) for each in zip(*one.parts, strict=True))
+    return replace(line, seeds=seeds, rival=rival, rival_sureness=sure, passed=line.passed and sure >= needed)
 
 
 def _moment(seconds: float) -> datetime:
@@ -256,15 +302,20 @@ class ModelWorker:
         wish = item.wish
         await tell(0.0)
         samples, data = await self._samples(wish)
-        methods = [Method.DUMMY, *(method for method in wish.methods if method is not Method.DUMMY)]
+        methods = compared(wish.methods)
         splits = list(folds(samples.begins, samples.ends, wish.parts))
-        said = [Tested(method, []) for method in methods]
+        said = [Said(method, []) for method in methods]
         for number, (train, test) in enumerate(splits):
             for place, one in enumerate(said):
-                await tell((number + place / len(said)) / len(splits))
-                one.parts.append(
-                    await asyncio.to_thread(_learn_and_say, one.method, samples, train, test, wish.seed)
-                )
+                found = []
+                for seed in range(SEEDS if one.method in NETWORKS else 1):
+                    await tell((number + place / len(said)) / len(splits))
+                    found.append(
+                        await asyncio.to_thread(
+                            _learn_and_say, one.method, samples, train, test, wish.seed + seed
+                        )
+                    )
+                one.parts.append(np.stack(found))
         tried = attempts(await self._parts.store.wishes(), wish)
         needed = needed_sureness(tried, float(self._parts.marks.min_t_statistic), self._parts.false_passes)
         lines = judge(samples, [test for _, test in splits], said, wish.label.bars, needed)
@@ -275,6 +326,11 @@ class ModelWorker:
         ]
         if best is None:
             notes.insert(0, "No model was better than the dummy. There is no edge here.")
+        notes += [
+            f"The network {line.method} was not better than {line.rival}, a classic model, so it is not used."
+            for line in lines
+            if line.rival is not None and not line.passed
+        ]
         return Report(
             lines=lines, periods=tuple(_period(samples, *split) for split in splits), best=best,
             needed=needed, attempts=tried, rows=len(samples.y), up_share=float(samples.y.mean()),
@@ -285,6 +341,7 @@ class ModelWorker:
         first = datetime.combine(wish.start, time(), _NEW_YORK)
         last = datetime.combine(wish.end + timedelta(days=1), time(), _NEW_YORK)
         found, data = [], {}
+        window = WINDOW if set(wish.methods) & NETWORKS else 1
         for number, key in enumerate(wish.instrument_ids):
             series = Series(key, Timeframe.D1, wish.source, Adjustment(wish.prices))
             request = FeatureRequest(series, first, wish.features)
@@ -296,14 +353,33 @@ class ModelWorker:
             told = answers(bars.bars, wish.label)
             begins = np.array([moment.timestamp() for moment in table.known_at])
             items = np.full(len(begins), number, dtype=np.intp)
-            found.append(Samples(table.values, told.value, begins, told.known_at, items))
+            found.append(Samples(days_before(table.values, window), told.value, begins, told.known_at, items))
             data[str(key)] = table.data_hash
         return _joined(found), data
 
 
 def _learn_and_say(method: Method, samples: Samples, train: Places, test: Places, seed: int) -> Array:
-    numbers = learn(method, samples.x[train], samples.y[train], seed=seed)
-    return chances(method, numbers, samples.x[test])
+    if method in NETWORKS:
+        from quantdesk.ml import neural  # it loads PyTorch, which no other process needs
+
+        known = Samples(*(getattr(samples, name)[train] for name in ("x", "y", "begins", "ends", "items")))
+        return neural.chances(method, neural.learn(method, known, seed=seed), samples.x[test])
+    numbers = learn(method, samples.x[train, -1], samples.y[train], seed=seed)
+    return chances(method, numbers, samples.x[test, -1])
+
+
+def compared(methods: Sequence[Method]) -> list[Method]:
+    """The dummy comes first. A network is always compared with the classic models too."""
+    base = [Method.DUMMY, *(CLASSIC if set(methods) & NETWORKS else ())]
+    networks = [method for method in methods if method in NETWORKS]
+    return [*base, *(m for m in methods if m not in {*base, *networks}), *networks]
+
+
+def days_before(values: Array, window: int) -> Array:
+    """For each day the features of the last `window` days. They are not known on the first days."""
+    whole = np.concatenate([np.full((window - 1, values.shape[1]), np.nan), values])
+    found: Array = np.lib.stride_tricks.sliding_window_view(whole, window, axis=0).transpose(0, 2, 1)
+    return found
 
 
 def _joined(found: Sequence[Samples]) -> Samples:
@@ -314,7 +390,7 @@ def _joined(found: Sequence[Samples]) -> Samples:
     )
     items = np.concatenate([one.items for one in found])
     order = np.lexsort((items, begins))
-    order = order[np.isfinite(x).all(axis=1)[order] & np.isfinite(y)[order]]
+    order = order[np.isfinite(x).all(axis=(1, 2))[order] & np.isfinite(y)[order]]
     if not FEWEST_ROWS <= len(order) <= MOST_ROWS:
         raise ModelInputError(
             f"There are {len(order)} complete rows. A model needs at least {FEWEST_ROWS}, "
@@ -328,7 +404,7 @@ def attempts(all_wishes: Sequence[Wish], wish: Wish) -> int:
     tried = {
         (repr(replace(other, methods=())), method)
         for other in [*all_wishes, wish]
-        for method in other.methods
+        for method in compared(other.methods)
         if set(other.instrument_ids) & set(wish.instrument_ids)
         and other.start <= wish.end
         and wish.start <= other.end

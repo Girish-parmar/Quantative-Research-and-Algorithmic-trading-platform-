@@ -49,7 +49,7 @@ class LearnBody(BaseModel):
     methods: list[Method] = Field(
         default=[Method.LOGISTIC, Method.FOREST, Method.BOOSTING], min_length=1, max_length=len(Method)
     )
-    """The dummy is always added."""
+    """The dummy is always added. With a network the classic models are added too."""
     parts: Annotated[int, Field(ge=2, le=MOST_PARTS)] = 4
     seed: Annotated[int, Field(ge=0, lt=2**31)] = 1
     source: Annotated[str, Field(min_length=1, max_length=40)] = "alpaca"

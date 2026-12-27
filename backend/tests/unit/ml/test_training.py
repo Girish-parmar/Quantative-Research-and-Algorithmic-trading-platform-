@@ -11,6 +11,7 @@ from backtest_samples import noise
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from ml_samples import OWNER, SPECS, ModelDesk
+from sklearn.metrics import roc_auc_score
 from validation_samples import momentum
 
 from quantdesk.core.errors import ErrorCode
@@ -18,7 +19,7 @@ from quantdesk.features.models import Leak
 from quantdesk.ml.errors import LeakError, ModelInputError
 from quantdesk.ml.labels import LabelKind, LabelSpec
 from quantdesk.ml.models import Method, RunState
-from quantdesk.ml.service import FEWEST_ROWS, advantage, folds, needed_sureness
+from quantdesk.ml.service import FEWEST_ROWS, advantage, folds, needed_sureness, order
 
 GATES = Path(__file__).parents[4] / "config/gates.toml"
 CLASSIC = (Method.LOGISTIC, Method.FOREST, Method.BOOSTING)
@@ -136,6 +137,15 @@ def test_the_advantage_by_hand() -> None:
     spread = np.mean(middle**2) + 2 * 0.5 * one
     assert advantage(gains, 1)[1] == pytest.approx(0.25 / np.sqrt(spread / 4))
     assert advantage(np.zeros(30), 3) == (0.0, 0.0)
+    assert advantage(np.full(30, 1e-16) * np.arange(1, 31), 0)[1] == 0  # only rounding
+
+
+def test_the_order_says_the_same_as_the_library() -> None:
+    random = np.random.default_rng(1)
+    chance, y = random.integers(0, 20, 500) / 20, random.integers(0, 2, 500).astype(np.float64)
+    assert order(chance, y) == pytest.approx(roc_auc_score(y, chance))
+    assert order(chance, np.ones(500)) is None
+    assert order(chance, np.zeros(500)) is None
 
 
 def test_days_that_share_an_answer_do_not_count_double() -> None:
