@@ -38,6 +38,7 @@ from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
+from quantdesk.slippage.service import SlippageService
 from quantdesk.users.service import UserService
 
 _REDIS_SECONDS = 5
@@ -64,6 +65,7 @@ class Container:
     max_price_age: timedelta
     livedata: LiveDataService
     costs: CostService
+    slippage: SlippageService
     price_source: PriceSource | None
     """None until a broker is connected (T064, T065). Until then every price is missing."""
     http: AsyncClient
@@ -179,6 +181,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         max_price_age=max_price_age,
         livedata=LiveDataService(database, clock, calendar, max_price_age, minutes),
         costs=CostService.load(),
+        slippage=SlippageService(database, instruments, settings.order_limits),
         price_source=None,
         http=http,
         parameters=ParameterService(database, clock),

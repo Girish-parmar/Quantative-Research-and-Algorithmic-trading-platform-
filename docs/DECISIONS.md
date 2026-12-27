@@ -69,6 +69,10 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-061 | 2026-12-26 | T034 | Interactive Brokers shares use the fixed plan, and options the lowest volume (up to 10,000 contracts a month). | It is the simplest plan, and it is not too cheap for a small account. |
 | D-062 | 2026-12-26 | T034 | Index options (SPX, VIX and others) are refused for Alpaca. | They have their own price list, and indexes are not in our instrument list. |
 | D-063 | 2026-12-26 | T034 | Alpaca rounds each kind of fee up once a day per account. So a day's total is worked out from all its orders together, not order by order. | [Alpaca's rule](https://docs.alpaca.markets/us/docs/regulatory-fees). |
+| D-064 | 2026-12-27 | T035 | The liquidity limits stop new entries. Closing a position needs only a real price: a bid to sell, an ask to buy back. If the volume is not known, only half the spread is counted and the answer says so. | A way out must never be blocked by a missing number. |
+| D-065 | 2026-12-27 | T035 | Buying an option without a bid is refused too. | It could never be sold again. |
+| D-066 | 2026-12-27 | T035 | The strength `k` is fitted per kind of instrument and per mode, from the newest 1,000 fills *(my choice)*. Paper fills can raise it above 1 but never lower it. | A paper fill moves no market, so it cannot prove that trading is cheap. |
+| D-067 | 2026-12-27 | T035 | The liquidity score is the room that is left before the nearest limit, from 1 to 0 *(my choice)*. | The specification asks for a score but gives no formula. |
 
 ## Library licences
 
