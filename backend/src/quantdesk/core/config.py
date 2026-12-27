@@ -69,6 +69,12 @@ class ApiSettings(_Section):
     requests_per_minute: int = Field(gt=0)
     allowed_origins: tuple[str, ...]
 
+    @field_validator("allowed_origins", mode="before")
+    @classmethod
+    def _from_environment(cls, value: object) -> object:
+        """The environment holds only text, so there the addresses are separated by commas."""
+        return tuple(value.split(",")) if isinstance(value, str) else value
+
 
 class SecuritySettings(_Section):
     master_key: SecretStr

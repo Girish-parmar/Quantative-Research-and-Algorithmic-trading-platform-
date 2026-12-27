@@ -10,5 +10,37 @@ RUN npm run build
 
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 COPY --from=build /app/dist /srv
+# For your own computer. The version for a server, with HTTPS, comes in T101.
+# Keep the rule for the browser equal to vite.config.ts.
+COPY <<'CADDY' /etc/caddy/Caddyfile
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+:8080 {
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+			Cache-Control no-cache
+		}
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		@missing not file {path}
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			rewrite @missing /index.html
+			file_server
+		}
+	}
+}
+CADDY
 USER 10001:10001
-CMD ["caddy", "file-server", "--root", "/srv", "--listen", ":8080"]
+CMD ["caddy", "run", "--config", "/etc/caddy/Caddyfile"]

@@ -13,9 +13,11 @@ from datetime import datetime, timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -33,6 +35,9 @@ _LOGGER = logging.getLogger(__name__)
 _READ_ONLY = {"GET", "HEAD", "OPTIONS"}
 _MINUTE = timedelta(minutes=1)
 _MAX_CALLERS = 10_000
+_ANSWERED = {"http", "websocket"}
+BACKGROUND = "X-Background"
+"""A page sends this when nobody used it lately. Such a request does not keep the login alive."""
 
 SAFE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -63,6 +68,16 @@ _REFUSED = 409
 
 
 # ---- the one error format ------------------------------------------------
+
+
+class FailedRequest(BaseModel):
+    """The shape of every failed request."""
+
+    code: ErrorCode
+    message: str
+    action: str
+    trace_id: str | None
+    retryable: bool
 
 
 def error_response(error: AppError, status: int | None = None) -> JSONResponse:
@@ -140,6 +155,9 @@ class ErrorMiddleware:
         self._allowed_origins = frozenset(allowed_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await self._close_after_error(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
@@ -158,6 +176,15 @@ class ErrorMiddleware:
             response = error_response(self._named(error))
             self._add_headers(response, Headers(scope=scope).get("origin"))
             await response(scope, receive, send)
+
+    async def _close_after_error(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A live connection has no answer to send, so the reason is in the closing number."""
+        try:
+            await self._app(scope, receive, send)
+        except Exception as error:  # noqa: BLE001 - _named logs it
+            named = self._named(error)
+            code = 4000 + _STATUS.get(named.code, _REFUSED)
+            await send({"type": "websocket.close", "code": code, "reason": named.code})
 
     @staticmethod
     def _named(error: Exception) -> AppError:
@@ -254,10 +281,12 @@ class LoginMiddleware:
         self._access = access
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            token = Request(scope).cookies.get(SESSION_COOKIE)
+        if scope["type"] in _ANSWERED:
+            caller = HTTPConnection(scope)
+            in_use = scope["type"] == "http" and BACKGROUND not in caller.headers
+            token = caller.cookies.get(SESSION_COOKIE)
             scope.setdefault("state", {})["principal"] = (
-                await self._access.principal(token) if token else None
+                await self._access.principal(token, in_use=in_use) if token else None
             )
         await self._app(scope, receive, send)
 
@@ -296,13 +325,15 @@ class RateLimitMiddleware:
         self._callers: dict[str, _Allowance] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and self._counts(scope) and not _is_emergency(scope):
+        if scope["type"] in _ANSWERED and self._counts(scope) and not _is_emergency(scope):
             self._count(_caller(scope))
         await self._app(scope, receive, send)
 
     def _counts(self, scope: Scope) -> bool:
         return not self._prefix or (
-            scope["path"].startswith(self._prefix) and scope["method"] not in _READ_ONLY
+            scope["type"] == "http"
+            and scope["path"].startswith(self._prefix)
+            and scope["method"] not in _READ_ONLY
         )
 
     def _count(self, caller: str) -> None:
@@ -331,7 +362,8 @@ class CrossSiteMiddleware:
         self._allowed_origins = frozenset(allowed_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["method"] not in _READ_ONLY:
+        is_live = scope["type"] == "websocket"
+        if is_live or (scope["type"] == "http" and scope["method"] not in _READ_ONLY):
             headers = Headers(scope=scope)
             origin = headers.get("origin")
             missing_but_safe = origin is None and "cookie" not in headers
@@ -383,10 +415,10 @@ class AuditMiddleware:
         )
 
 
-def permission_check(access: AccessService) -> Callable[[Request], None]:
+def permission_check(access: AccessService) -> Callable[[HTTPConnection], None]:
     """Runs before every route. A route without a permission is closed."""
 
-    def check(request: Request) -> None:
+    def check(request: HTTPConnection) -> None:
         endpoint = request.scope["route"].endpoint
         access.check(request.state.principal, getattr(endpoint, "permission", None))
 
@@ -414,7 +446,7 @@ def install_middleware(app: FastAPI, container: Container) -> None:
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "Idempotency-Key"],
+        allow_headers=["Content-Type", "Idempotency-Key", BACKGROUND],
         expose_headers=["X-Trace-Id", "Retry-After"],
     )
     app.add_middleware(SafeHeadersMiddleware)

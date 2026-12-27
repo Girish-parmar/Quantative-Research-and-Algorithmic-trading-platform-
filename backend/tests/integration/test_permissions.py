@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
-from fastapi.routing import iter_route_contexts
+from fastapi.routing import APIWebSocketRoute, iter_route_contexts
 from httpx import AsyncClient
 from integration_helpers import browser, sign_in
 
@@ -18,12 +18,14 @@ from quantdesk.core.domain import Permission, requires
 P = Permission
 EXPECTED = {
     "GET /api/v1/health": P.PUBLIC,
+    "WEBSOCKET /api/v1/updates": P.VIEW,
     "POST /api/v1/auth/login": P.PUBLIC,
     "POST /api/v1/auth/invitation/start": P.PUBLIC,
     "POST /api/v1/auth/invitation/finish": P.PUBLIC,
     "POST /api/v1/auth/logout": P.SIGNED_IN,
     "POST /api/v1/auth/confirm": P.SIGNED_IN,
     "GET /api/v1/auth/me": P.SIGNED_IN,
+    "GET /api/v1/auth/session": P.PUBLIC,
     "GET /api/v1/audit": P.READ_AUDIT,
     "GET /api/v1/settings": P.SIGNED_IN,
     "GET /api/v1/settings/{key}/history": P.SIGNED_IN,
@@ -151,12 +153,16 @@ def app(container: Container) -> FastAPI:
     return create_app(container)
 
 
+def _is_socket(route: object) -> bool:
+    return isinstance(getattr(route, "original_route", route), APIWebSocketRoute)
+
+
 def routes(app: FastAPI) -> dict[str, object]:
     """Every address, also inside included routers and mounted applications."""
     return {
         f"{method} {route.path}": getattr(route.endpoint, "permission", None)
         for route in iter_route_contexts(app.routes)
-        for method in route.methods or ("MOUNT",)
+        for method in (("WEBSOCKET",) if _is_socket(route) else route.methods or ("MOUNT",))
     }
 
 
@@ -177,7 +183,7 @@ async def clients(app: FastAPI, container: Container) -> AsyncIterator[dict[Role
         await client.aclose()
 
 
-@pytest.mark.parametrize("name", sorted(EXPECTED))
+@pytest.mark.parametrize("name", sorted(name for name in EXPECTED if not name.startswith("WEBSOCKET")))
 async def test_each_route_refuses_everyone_without_its_permission(
     clients: dict[Role | None, AsyncClient], name: str
 ) -> None:

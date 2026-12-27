@@ -134,8 +134,11 @@ class AccessService:
         )
         return token
 
-    async def principal(self, token: str) -> Principal | None:
-        """Who is signed in with this token, or None if the session has ended."""
+    async def principal(self, token: str, *, in_use: bool = True) -> Principal | None:
+        """Who is signed in with this token, or None if the session has ended.
+
+        With `in_use=False` this does not count as use, so a forgotten page still ends its session.
+        """
         now = self._clock.now()
         async with self._repository() as repository:
             found = await repository.open_session(token_hash(token))
@@ -146,7 +149,7 @@ class AccessService:
             if idle or now - session.created_at >= timedelta(hours=self._policy.session_hours):
                 await repository.set_session_time(session.id, ended_at=now)
                 return None
-            if now - session.last_seen_at >= _SEEN_EVERY:
+            if in_use and now - session.last_seen_at >= _SEEN_EVERY:
                 await repository.set_session_time(session.id, last_seen_at=now)
             role = Role(user.role)
             return Principal(

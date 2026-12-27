@@ -58,6 +58,12 @@ def test_live_trading_cannot_be_turned_on(tmp_path: Path, change: tuple[str, str
         load_settings(changed(tmp_path, *change), ENV)
 
 
+def test_the_allowed_addresses_can_come_from_the_environment() -> None:
+    value = "https://one.example,https://two.example"
+    settings = settings_from_environment(ENV | {"QUANTDESK__API__ALLOWED_ORIGINS": value})
+    assert settings.api.allowed_origins == ("https://one.example", "https://two.example")
+
+
 def test_live_trading_cannot_be_turned_on_from_the_environment() -> None:
     for extra in ({"QUANTDESK__TRADING__LIVE_ENABLED": "true"}, {"QUANTDESK__TRADING__MODE": "live"}):
         with pytest.raises(ConfigError):

@@ -66,6 +66,14 @@ async def test_sign_in_then_sign_out(owner: Person) -> None:
     assert await me(owner.browser) == 401
 
 
+async def test_a_page_can_ask_who_is_there_and_which_mode_it_is(owner: Person, app: FastAPI) -> None:
+    """Not being signed in is a normal answer here, not an error."""
+    async with browser(app) as stranger:
+        assert (await stranger.get("/api/v1/auth/session")).json() == {"mode": "paper", "person": None}
+    found = (await owner.browser.get("/api/v1/auth/session")).json()
+    assert (found["mode"], found["person"]["name"]) == ("paper", owner.name)
+
+
 async def test_the_cookie_is_protected(owner: Person, clock: SimulatedClock) -> None:
     clock.advance(timedelta(seconds=30))
     cookie = (await login(owner)).headers["set-cookie"]

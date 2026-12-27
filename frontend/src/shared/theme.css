@@ -1,0 +1,82 @@
+/*
+ * Paper money is printed on paper: the pale green striped sheets of old computer printouts.
+ * Red ink always means a loss or a danger, and always has a sign or a word beside it.
+ */
+:root {
+  --sheet: #f7faf4;
+  --stripe: #e3eedd;
+  --rule: #b9ccb2;
+  --edge: #7d9576;
+  --desk: #d5dfd0;
+  --ink: #15231c;
+  --faint: #4a5d50;
+  --link: #14507a;
+  --good: #14623a;
+  --bad: #ab1e16;
+  --warn: #7a4b00;
+  --good-ground: #d9eedd;
+  --bad-ground: #fbe3df;
+  --warn-ground: #fbecc6;
+  --main: #1b3a2a;
+  --on-main: #f7faf4;
+  --gap: 1rem;
+  color-scheme: light;
+  font-family: "Archivo Variable", "Archivo Narrow", sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--desk); color: var(--ink); }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+h1 { font-size: 1.9rem; font-stretch: 122%; font-weight: 720; line-height: 1.1; letter-spacing: -0.015em; text-wrap: balance; }
+h2 { font-size: 1.05rem; font-stretch: 112%; font-weight: 680; }
+h3 { font-size: 0.95rem; font-weight: 650; }
+a { color: var(--link); text-underline-offset: 0.18em; }
+code { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; font-size: 0.92em; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+.small { font-size: 0.87rem; color: var(--faint); }
+.good-ink { color: var(--good); }
+.bad-ink { color: var(--bad); }
+.hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.title { display: flex; flex-wrap: wrap; gap: var(--gap); justify-content: space-between; align-items: end; margin-block-end: 1.4rem; }
+.title p { max-width: 68ch; margin-block-start: 0.35rem; color: var(--faint); }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+
+.panel { background: var(--sheet); border-block-start: 3px solid var(--main); padding: 0.9rem 1.1rem 1.1rem; margin-block-end: var(--gap); min-width: 0; }
+.panel > header { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; align-items: baseline; margin-block-end: 0.7rem; }
+.panel > * + * { margin-block-start: 0.7rem; }
+
+.button { font: inherit; font-weight: 600; color: var(--ink); background: var(--sheet); border: 1.5px solid var(--edge); border-radius: 2px; padding: 0.42rem 0.9rem; min-height: 2.25rem; cursor: pointer; }
+.button:hover:not(:disabled) { border-color: var(--ink); }
+.button:active:not(:disabled) { translate: 0 1px; }
+.button:disabled { cursor: not-allowed; color: var(--faint); background: var(--stripe); border-style: dashed; }
+.button.main { background: var(--main); border-color: var(--main); color: var(--on-main); }
+.button.main:hover:not(:disabled) { background: #0e2519; }
+.button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.button.danger:hover:not(:disabled) { background: #7e120c; }
+.button.main:disabled, .button.danger:disabled { color: var(--faint); background: var(--stripe); border-color: var(--edge); }
+.button.link { border-color: transparent; background: none; color: var(--link); text-decoration: underline; text-underline-offset: 0.18em; padding-inline: 0.2rem; }
+
+.field { display: grid; gap: 0.25rem; align-content: start; }
+.field label { font-weight: 600; }
+input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea { font: inherit; color: inherit; width: 100%; min-height: 2.25rem; padding: 0.38rem 0.55rem; background: #fff; border: 1.5px solid var(--edge); border-radius: 2px; }
+input[type="checkbox"], input[type="radio"] { width: 1.15rem; height: 1.15rem; accent-color: var(--main); }
+.field.wrong :is(input, select, textarea) { border-color: var(--bad); border-width: 2px; }
+.help { font-size: 0.87rem; color: var(--faint); }
+.mistake { color: var(--bad); font-weight: 600; }
+form { display: grid; gap: 0.9rem; }
+
+.note { padding: 0.7rem 0.9rem; border-inline-start: 5px solid var(--edge); background: var(--stripe); }
+.note.good { background: var(--good-ground); border-color: var(--good); }
+.note.warn { background: var(--warn-ground); border-color: var(--warn); }
+.note.bad { background: var(--bad-ground); border-color: var(--bad); }
+.note .small { color: var(--ink); }
+.note .button { margin-block-start: 0.5rem; }
+.loading { color: var(--faint); padding-block: 0.6rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .button { transition: background-color 120ms, border-color 120ms; }
+}

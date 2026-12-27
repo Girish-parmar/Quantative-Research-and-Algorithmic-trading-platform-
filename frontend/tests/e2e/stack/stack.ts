@@ -1,0 +1,131 @@
+import { execFileSync } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type APIRequestContext, request } from "@playwright/test";
+
+/**
+ * The real application for browser tests: database, Redis and API, started with Docker Compose.
+ *
+ * E2E_KEEP=1 leaves it running, so that the next run starts at once.
+ * E2E_COMPOSE names one more Compose file, for a computer that needs its own settings.
+ */
+const HERE = import.meta.dirname;
+const ROOT = join(HERE, "../../../..");
+const FOLDER = join(HERE, "../../../node_modules/.cache/e2e");
+const SAVED = join(FOLDER, "environment.json");
+const PHONE = join(FOLDER, "phone");
+export const ADDRESS = "http://127.0.0.1:18000";
+export const PAGE = "http://127.0.0.1:4173";
+export const PASSWORD = "a long test password";
+const SERVICES = ["api"];
+
+export type Role = "owner" | "trader" | "viewer";
+export const stateOf = (role: Role) => join(FOLDER, `${role}.json`);
+
+function environment(): Record<string, string> {
+  mkdirSync(FOLDER, { recursive: true });
+  if (!existsSync(SAVED)) {
+    const made = {
+      POSTGRES_PASSWORD: randomBytes(16).toString("hex"),
+      APP_DB_PASSWORD: randomBytes(16).toString("hex"),
+      MASTER_KEY: randomBytes(32).toString("base64"),
+      API_PORT: "18000",
+      POSTGRES_PORT: "0",
+      REDIS_PORT: "0",
+    };
+    writeFileSync(SAVED, JSON.stringify(made), { mode: 0o600 });
+  }
+  return JSON.parse(readFileSync(SAVED, "utf8")) as Record<string, string>;
+}
+
+export function compose(words: string[], input = ""): string {
+  const files = [join(ROOT, "infra/docker-compose.yml"), join(HERE, "compose.yml")];
+  if (process.env.E2E_COMPOSE) files.push(process.env.E2E_COMPOSE);
+  const base = ["compose", "--project-name", "quantdesk-e2e", ...files.flatMap((file) => ["--file", file])];
+  const settings = { env: { ...process.env, ...environment() }, input, maxBuffer: 1e8 };
+  return execFileSync("docker", [...base, ...words], { ...settings, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+}
+
+/** Runs a Python program inside the API container. */
+export const python = (program: string) => compose(["exec", "-T", "api", "python", "-"], program);
+
+/** The code that a phone would show. `later` counts steps of 30 seconds. */
+export function phoneCode(secret: string, later = 0): string {
+  const bits = Array.from(secret, (letter) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(letter).toString(2).padStart(5, "0"));
+  const key = Buffer.from(bits.join("").match(/.{8}/g)?.map((byte) => parseInt(byte, 2)) ?? []);
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + later));
+  const hash = createHmac("sha1", key).update(step).digest();
+  const start = (hash.at(-1) ?? 0) & 15;
+  return String((hash.readUInt32BE(start) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+/** A browser sends a protected cookie to this computer also without HTTPS. These requests need it by hand. */
+export async function headers(caller: APIRequestContext): Promise<Record<string, string>> {
+  const { cookies } = await caller.storageState();
+  const Cookie = cookies.map((item) => `${item.name}=${item.value}`).join("; ");
+  return { Origin: PAGE, ...(Cookie ? { Cookie } : {}) };
+}
+
+export async function post(caller: APIRequestContext, path: string, data: unknown): Promise<Record<string, string>> {
+  const reply = await caller.post(`${ADDRESS}/api/v1/${path}`, { data, headers: await headers(caller) });
+  if (!reply.ok()) throw new Error(`${path}: ${await reply.text()}`);
+  return (await reply.json()) as Record<string, string>;
+}
+
+/** Accepts an invitation and signs in. The three codes of this minute are enough for both. */
+export async function join_(caller: APIRequestContext, name: string, token: string): Promise<string> {
+  const started = await post(caller, "auth/invitation/start", { token });
+  const secret = started.code_secret ?? "";
+  await post(caller, "auth/invitation/finish", { token, password: PASSWORD, code: phoneCode(secret, -1) });
+  await post(caller, "auth/login", { name, password: PASSWORD, code: phoneCode(secret) });
+  return secret;
+}
+
+export async function invite(owner: APIRequestContext, name: string, role: Role): Promise<{ token: string; user_id: string }> {
+  return (await post(owner, "users", { name, role })) as { token: string; user_id: string };
+}
+
+async function people(): Promise<void> {
+  const output = compose(["exec", "-T", "api", "python", "-m", "quantdesk.apps.api", "create-owner", "Olive"]);
+  const owner = await request.newContext();
+  const secret = await join_(owner, "Olive", /Token: (\S+)/.exec(output)?.[1] ?? "");
+  await owner.storageState({ path: stateOf("owner") });
+  for (const [name, role] of [["Tom", "trader"], ["Vera", "viewer"]] as const) {
+    const person = await request.newContext();
+    await join_(person, name, (await invite(owner, name, role)).token);
+    await person.storageState({ path: stateOf(role) });
+    await person.dispose();
+  }
+  await owner.dispose();
+  writeFileSync(PHONE, secret, { mode: 0o600 }); // only when everybody is ready
+}
+
+/** The running system can be used again if its owner can confirm with a new code. */
+async function stillGood(): Promise<boolean> {
+  try {
+    const caller = await request.newContext({ storageState: stateOf("owner") });
+    const secret = readFileSync(PHONE, "utf8");
+    for (const later of [-1, 0, 1]) {
+      const data = { code: phoneCode(secret, later) };
+      const reply = await caller.post(`${ADDRESS}/api/v1/auth/confirm`, { data, headers: await headers(caller) });
+      if (reply.ok()) return true;
+    }
+  } catch {
+    // not running, or never started
+  }
+  return false;
+}
+
+export default async function start(): Promise<() => void> {
+  const keep = Boolean(process.env.E2E_KEEP);
+  if (!(keep && (await stillGood()))) {
+    compose(["down", "--volumes"]);
+    compose(["up", "--build", "--detach", "--wait", ...SERVICES]);
+    await people();
+  }
+  return () => {
+    if (!keep) compose(["down", "--volumes"]);
+  };
+}
