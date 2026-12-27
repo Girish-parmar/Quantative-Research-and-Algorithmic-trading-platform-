@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from quantdesk.core.domain import Permission, Principal, requires
 from quantdesk.features.models import FeatureKind, FeatureSpec
 from quantdesk.ml.labels import LONGEST, LabelKind, LabelSpec
-from quantdesk.ml.models import Method, MethodLine, ModelRun, Period, Report, RunState, Wish
-from quantdesk.ml.service import MOST_FEATURES, MOST_ITEMS, MOST_PARTS, ModelService
+from quantdesk.ml.models import Method, MethodLine, ModelRun, Period, Report, RunState, TradingLine, Wish
+from quantdesk.ml.service import MOST_FEATURES, MOST_ITEMS, MOST_PARTS, MOST_SPREAD, ModelService
 
 _Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=60)]
 
@@ -54,13 +54,15 @@ class LearnBody(BaseModel):
     seed: Annotated[int, Field(ge=0, lt=2**31)] = 1
     source: Annotated[str, Field(min_length=1, max_length=40)] = "alpaca"
     prices: Literal["split", "all"] = "split"
+    spread: Annotated[float, Field(ge=0, le=MOST_SPREAD)] = 0.0005
+    """Only for agents. A guess, because the saved bars have no spread."""
 
     def wish(self) -> Wish:
         return Wish(
             tuple(self.instrument_ids), self.start, self.end,
             tuple(FeatureSpec(**item.model_dump()) for item in self.features),
             LabelSpec(**self.label.model_dump()), tuple(self.methods), self.parts, self.seed, self.source,
-            self.prices,
+            self.prices, self.spread,
         )  # fmt: skip
 
 
@@ -82,6 +84,8 @@ class RunView(BaseModel):
 class LearnedView(BaseModel):
     lines: list[MethodLine]
     """The dummy is the first one."""
+    trading: list[TradingLine]
+    """Only for agents: nothing, holding, random trading, and then the agents. All after costs."""
     periods: list[Period]
     best: Method | None
     needed: float
@@ -110,9 +114,9 @@ def _view(item: ModelRun) -> RunView:
 
 def _learned(found: Report) -> LearnedView:
     return LearnedView(
-        lines=list(found.lines), periods=list(found.periods), best=found.best, needed=found.needed,
-        attempts=found.attempts, rows=found.rows, up_share=found.up_share, data=dict(found.data),
-        notes=list(found.notes),
+        lines=list(found.lines), trading=list(found.trading), periods=list(found.periods),
+        best=found.best, needed=found.needed, attempts=found.attempts, rows=found.rows,
+        up_share=found.up_share, data=dict(found.data), notes=list(found.notes),
     )  # fmt: skip
 
 

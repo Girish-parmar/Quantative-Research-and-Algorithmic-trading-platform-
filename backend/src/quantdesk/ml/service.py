@@ -11,6 +11,7 @@ from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from math import sqrt
 from statistics import NormalDist
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -18,16 +19,17 @@ import numpy as np
 
 from quantdesk.core.clock import Clock
 from quantdesk.core.config import ValidationMarks
-from quantdesk.core.domain import Timeframe
+from quantdesk.core.domain import Bar, Timeframe
 from quantdesk.core.errors import AppError, ErrorCode
 from quantdesk.core.ids import new_id
-from quantdesk.features.models import FeatureRequest
+from quantdesk.features.models import FeatureRequest, FeatureTable
 from quantdesk.history.models import Adjustment, Series
 from quantdesk.history.ports import HistoryReader
 from quantdesk.ml.classic import chances, learn
 from quantdesk.ml.errors import LeakError, ModelInputError
 from quantdesk.ml.labels import answers
 from quantdesk.ml.models import (
+    AGENTS,
     CLASSIC,
     NETWORKS,
     SEEDS,
@@ -42,9 +44,11 @@ from quantdesk.ml.models import (
     RunState,
     Samples,
     Score,
+    TradingLine,
     Wish,
 )
-from quantdesk.ml.ports import FeatureTables, RunStore
+from quantdesk.ml.ports import FeatureTables, Fees, RunStore
+from quantdesk.ml.rl_env import CASH, Fee, Track, TradingEnv, play, random_actions, trading_folds
 from quantdesk.validation.holdout import KEPT
 from quantdesk.validation.splits import walk_forward
 
@@ -54,6 +58,12 @@ MOST_ITEMS = 50
 MOST_FEATURES = 50
 MOST_PARTS = 10
 """All five are my choices."""
+MOST_TRADED = 10
+"""An agent learns by trading day after day, which is slow (my choice)."""
+MOST_SPREAD = 0.1
+RANDOM_RUNS = 200
+_SHARED = 5
+"""Returns of so many neighbouring days may be alike (my choice)."""
 _LOGGER = logging.getLogger(__name__)
 _TINY = 1e-12
 _NEW_YORK = ZoneInfo("America/New_York")
@@ -199,6 +209,70 @@ def _period(samples: Samples, train: Places, test: Places) -> Period:
     )  # fmt: skip
 
 
+# ---- agents ----
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Traded:
+    """One test of one way to trade. Every instrument has an account of its own."""
+
+    days: Array
+    """The average return of the accounts on each day."""
+    trades: int
+    costs: float
+    held: float
+
+
+def trade(
+    tracks: Sequence[Track], fees: Sequence[Fee], spread: float, actions: Sequence[Sequence[int]]
+) -> Traded:
+    returns, trades, costs = [], 0, 0.0
+    for track, fee, said in zip(tracks, fees, actions, strict=True):
+        world = TradingEnv(track, fee, spread=spread)
+        returns.append(play(world, said))
+        trades += len(world.deals)
+        costs += world.costs
+    begins = np.concatenate([track.begins[1:] for track in tracks])
+    held = float(np.concatenate([np.array(said) for said in actions]).mean())
+    return Traded(by_day(begins, np.concatenate(returns)), trades, costs / (CASH * len(tracks)), held)
+
+
+def growth(days: Array) -> float:
+    return float(np.prod(1 + days) - 1)
+
+
+def _line(name: str, runs: Sequence[Sequence[Traded]], **more: Any) -> TradingLine:
+    """`runs` are the starts or the random runs, each with all its tests."""
+    count = len(runs)
+    parts = [np.mean([run[part].days for run in runs], axis=0) for part in range(len(runs[0]))]
+    return TradingLine(
+        name, growth(np.concatenate(parts)), tuple(growth(part) for part in parts),
+        sum(part.trades for run in runs for part in run) / count,
+        sum(part.costs for run in runs for part in run) / count,
+        float(np.mean([part.held for run in runs for part in run])), **more,
+    )  # fmt: skip
+
+
+def _days(run: Sequence[Traded]) -> Array:
+    return np.concatenate([part.days for part in run])
+
+
+def judge_agent(
+    method: Method, starts: Sequence[Sequence[Traded]], holding: Sequence[Traded],
+    by_luck: Sequence[Sequence[Traded]], needed: float, false_passes: float,
+) -> TradingLine:  # fmt: skip
+    """It must be surely better than nothing and than holding, and better than nearly all luck."""
+    days = np.mean([_days(run) for run in starts], axis=0)
+    nothing = advantage(days, _SHARED)[1]
+    held = advantage(days - _days(holding), _SHARED)[1]
+    luck = float(np.mean([growth(_days(run)) < growth(days) for run in by_luck]))
+    return _line(
+        method, starts, seeds=tuple(growth(_days(run)) for run in starts), against_nothing=nothing,
+        against_holding=held, better_than_random=luck,
+        passed=nothing >= needed and held >= needed and luck >= 1 - false_passes,
+    )  # fmt: skip
+
+
 # ---- the queue ----
 
 
@@ -207,6 +281,7 @@ class ModelParts:
     store: RunStore
     features: FeatureTables
     history: HistoryReader
+    fees: Fees
     clock: Clock
     marks: ValidationMarks
     false_passes: float
@@ -264,6 +339,15 @@ def _check(wish: Wish) -> None:
             raise ModelInputError("Something is there twice.")
     if wish.prices not in {Adjustment.SPLIT, Adjustment.ALL}:
         raise ModelInputError("Use prices that are adjusted for splits. Raw prices jump at a split.")
+    if set(wish.methods) & AGENTS:
+        if set(wish.methods) - AGENTS - {Method.DUMMY}:
+            raise ModelInputError(
+                "Agents are compared by their returns, so each kind needs a run of its own."
+            )
+        if len(wish.instrument_ids) > MOST_TRADED:
+            raise ModelInputError(f"Agents can trade at most {MOST_TRADED} instruments.")
+    if not 0 <= wish.spread <= MOST_SPREAD:
+        raise ModelInputError(f"The spread must be between 0 and {MOST_SPREAD}.")
     if wish.end <= wish.start:
         raise ModelInputError("The time ends before it starts.")
     if not 2 <= wish.parts <= MOST_PARTS or not 0 <= wish.seed < 2**31:
@@ -287,7 +371,8 @@ class ModelWorker:
 
         report, problem = None, ""
         try:
-            report = await self._do(item, tell)
+            do = self._do_agents if set(item.wish.methods) & AGENTS else self._do
+            report = await do(item, tell)
         except _StoppedError:
             return True
         except AppError as error:
@@ -316,14 +401,11 @@ class ModelWorker:
                         )
                     )
                 one.parts.append(np.stack(found))
-        tried = attempts(await self._parts.store.wishes(), wish)
-        needed = needed_sureness(tried, float(self._parts.marks.min_t_statistic), self._parts.false_passes)
+        tried, needed = await self._needed(wish)
         lines = judge(samples, [test for _, test in splits], said, wish.label.bars, needed)
         passed = [line for line in lines if line.passed]
         best = min(passed, key=lambda line: line.score.log_loss).method if passed else None
-        notes = [
-            f"{tried} attempts were made on these instruments and days. Each one makes luck more likely."
-        ]
+        notes = [_tried(tried)]
         if best is None:
             notes.insert(0, "No model was better than the dummy. There is no edge here.")
         notes += [
@@ -337,25 +419,155 @@ class ModelWorker:
             names=tuple(spec.name for spec in wish.features), data=data, notes=tuple(notes),
         )  # fmt: skip
 
-    async def _samples(self, wish: Wish) -> tuple[Samples, dict[str, str]]:
+    async def _needed(self, wish: Wish) -> tuple[int, float]:
+        tried = attempts(await self._parts.store.wishes(), wish)
+        return tried, needed_sureness(
+            tried, float(self._parts.marks.min_t_statistic), self._parts.false_passes
+        )
+
+    async def _do_agents(self, item: ModelRun, tell: Tell) -> Report:
+        wish = item.wish
+        await tell(0.0)
+        tracks, data = await self._tracks(wish)
+        fees = [await self._parts.fees.of(key) for key in wish.instrument_ids]
+        methods = [method for method in wish.methods if method in AGENTS]
+        runs: dict[Method, list[list[Traded]]] = {method: [[] for _ in range(SEEDS)] for method in methods}
+        luck: dict[Method, list[list[Traded]]] = {
+            method: [[] for _ in range(RANDOM_RUNS)] for method in methods
+        }
+        nothing: list[Traded] = []
+        holding: list[Traded] = []
+        periods = []
+        splits = list(trading_folds([track.begins for track in tracks], wish.parts))
+        random = np.random.default_rng(wish.seed)
+        for number, (last, first, end) in enumerate(splits):
+            old = _part(tracks, fees, -np.inf, last)
+            new = _part(tracks, fees, last, end)
+            periods.append(
+                Period(
+                    _moment(last), _moment(first), _moment(end), sum(len(track.days) for track in old[0]),
+                    sum(len(track.days) - 1 for track in new[0]),
+                )
+            )  # fmt: skip
+            for line, action in ((nothing, 0), (holding, 1)):
+                same = [[action] * (len(track.days) - 1) for track in new[0]]
+                line.append(trade(*new, wish.spread, same))
+            for place, method in enumerate(methods):
+                said = []
+                for seed in range(SEEDS):
+                    await tell((number + (place + seed / SEEDS) / len(methods)) / len(splits))
+                    said.append(
+                        await asyncio.to_thread(_learn_to_trade, method, old, new, wish, wish.seed + seed)
+                    )
+                    runs[method][seed].append(trade(*new, wish.spread, said[seed]))
+                found = await asyncio.to_thread(_by_luck, new, wish.spread, said, random)
+                for line, one in zip(luck[method], found, strict=True):
+                    line.append(one)
+        tried, needed = await self._needed(wish)
+        lines = [
+            _line("nothing", [nothing]),
+            _line("holding", [holding]),
+            _line("random", [run for method in methods for run in luck[method]]),
+        ]
+        lines += [
+            judge_agent(method, runs[method], holding, luck[method], needed, self._parts.false_passes)
+            for method in methods
+        ]
+        passed = [line for line in lines if line.passed]
+        best = Method(max(passed, key=lambda line: line.total_return).name) if passed else None
+        notes = [_tried(tried)]
+        if best is None:
+            notes.insert(
+                0, "No agent was better than nothing, holding and random trading. There is no edge here."
+            )
+        notes.append("A share that is still held at the end of a test counts with its last price.")
+        moves = np.concatenate([np.diff(track.close) > 0 for track in tracks])
+        return Report(
+            lines=(), periods=tuple(periods), best=best, needed=needed, attempts=tried,
+            rows=sum(len(track.days) for track in tracks), up_share=float(moves.mean()),
+            names=tuple(spec.name for spec in wish.features), data=data, notes=tuple(notes),
+            trading=tuple(lines),
+        )  # fmt: skip
+
+    async def _tracks(self, wish: Wish) -> tuple[list[Track], dict[str, str]]:
+        found, data = [], {}
+        for key in wish.instrument_ids:
+            table, bars = await self._read(key, wish)
+            data[str(key)] = table.data_hash
+            good = np.flatnonzero(np.isfinite(table.values).all(axis=1))
+            if len(good) < FEWEST_ROWS:
+                raise ModelInputError(
+                    f"An instrument has {len(good)} complete days. An agent needs {FEWEST_ROWS} of each."
+                )
+            known = np.array([moment.timestamp() for moment in table.known_at])
+            opens, closes = (
+                np.array([float(getattr(bar, name)) for bar in bars]) for name in ("open", "close")
+            )
+            days = tuple(bars[place].start.astimezone(_NEW_YORK).date() for place in good)
+            found.append(Track(table.values[good], opens[good], closes[good], known[good], days))
+        return found, data
+
+    async def _read(self, key: UUID, wish: Wish) -> tuple[FeatureTable, tuple[Bar, ...]]:
+        """The features and the bars of one instrument, day by day the same."""
         first = datetime.combine(wish.start, time(), _NEW_YORK)
         last = datetime.combine(wish.end + timedelta(days=1), time(), _NEW_YORK)
+        series = Series(key, Timeframe.D1, wish.source, Adjustment(wish.prices))
+        request = FeatureRequest(series, first, wish.features)
+        leaks = await self._parts.features.check(request, as_of=last)
+        if leaks:
+            raise LeakError(f"The feature {leaks[0].feature} uses the future: {leaks[0].reason}.")
+        table = await self._parts.features.build(request, as_of=last)
+        bars = await self._parts.history.bars(series, first, last, as_of=last, version=table.version)
+        return table, tuple(bars.bars)
+
+    async def _samples(self, wish: Wish) -> tuple[Samples, dict[str, str]]:
         found, data = [], {}
         window = WINDOW if set(wish.methods) & NETWORKS else 1
         for number, key in enumerate(wish.instrument_ids):
-            series = Series(key, Timeframe.D1, wish.source, Adjustment(wish.prices))
-            request = FeatureRequest(series, first, wish.features)
-            leaks = await self._parts.features.check(request, as_of=last)
-            if leaks:
-                raise LeakError(f"The feature {leaks[0].feature} uses the future: {leaks[0].reason}.")
-            table = await self._parts.features.build(request, as_of=last)
-            bars = await self._parts.history.bars(series, first, last, as_of=last, version=table.version)
-            told = answers(bars.bars, wish.label)
+            table, bars = await self._read(key, wish)
+            told = answers(bars, wish.label)
             begins = np.array([moment.timestamp() for moment in table.known_at])
             items = np.full(len(begins), number, dtype=np.intp)
             found.append(Samples(days_before(table.values, window), told.value, begins, told.known_at, items))
             data[str(key)] = table.data_hash
         return _joined(found), data
+
+
+def _tried(count: int) -> str:
+    return f"{count} attempts were made on these instruments and days. Each one makes luck more likely."
+
+
+type _Some = tuple[list[Track], list[Fee]]
+
+
+def _part(tracks: Sequence[Track], fees: Sequence[Fee], first: float, last: float) -> _Some:
+    """These days of each instrument that has enough of them."""
+    found: _Some = ([], [])
+    for track, fee in zip(tracks, fees, strict=True):
+        one = track.between(
+            int(np.searchsorted(track.begins, first)), int(np.searchsorted(track.begins, last, "right"))
+        )
+        if len(one.days) >= 2:
+            found[0].append(one)
+            found[1].append(fee)
+    return found
+
+
+def _learn_to_trade(method: Method, old: _Some, new: _Some, wish: Wish, seed: int) -> list[list[int]]:
+    from quantdesk.ml import rl_agents  # it loads PyTorch, which no other process needs
+
+    numbers = rl_agents.learn(method, *old, spread=wish.spread, seed=seed)
+    return [rl_agents.positions(numbers, track.x[:-1]) for track in new[0]]
+
+
+def _by_luck(
+    new: _Some, spread: float, said: Sequence[Sequence[Sequence[int]]], random: np.random.Generator
+) -> list[Traded]:
+    """Each run copies how often one of the starts traded, but not when."""
+    return [
+        trade(*new, spread, [random_actions(line, random) for line in said[number % len(said)]])
+        for number in range(RANDOM_RUNS)
+    ]
 
 
 def _learn_and_say(method: Method, samples: Samples, train: Places, test: Places, seed: int) -> Array:

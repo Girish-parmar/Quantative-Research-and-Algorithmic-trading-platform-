@@ -6,11 +6,17 @@ from uuid import UUID
 
 from quantdesk.features.models import FeatureRequest, FeatureTable, Leak
 from quantdesk.ml.models import ModelRun, Report, Wish
+from quantdesk.ml.rl_env import Fee
 
 
 class FeatureTables(Protocol):
     async def build(self, request: FeatureRequest, *, as_of: datetime) -> FeatureTable: ...
     async def check(self, request: FeatureRequest, *, as_of: datetime) -> list[Leak]: ...
+
+
+class Fees(Protocol):
+    async def of(self, instrument_id: UUID) -> Fee:
+        """What the broker takes for one order of this instrument."""
 
 
 class RunStore(Protocol):

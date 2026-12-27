@@ -85,7 +85,9 @@ from quantdesk.market_events.models import EventKind
 from quantdesk.market_events.ports import EventReader
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
+from quantdesk.ml.errors import ModelInputError
 from quantdesk.ml.repository import SavedRuns
+from quantdesk.ml.rl_env import Fee
 from quantdesk.ml.service import ModelParts, ModelService
 from quantdesk.notifications.channels import build_channels
 from quantdesk.notifications.models import Notice, Severity
@@ -1056,6 +1058,33 @@ def _simulated(settings: Settings, clock: Clock, book: InstrumentBook, terms: Us
     return build
 
 
+SHARE_FEES = "alpaca"
+"""Whose price list agents learn with."""
+
+
+def share_fee(
+    costs: CostService, item: Instrument, is_buy: bool, shares: float, price: float, day: date
+) -> float:
+    side = Side.BUY if is_buy else Side.SELL
+    order = costs.order(SHARE_FEES, item, side, Decimal(str(shares)), Decimal(str(price)), day)
+    return float(costs.total([order]))
+
+
+class ShareFees:
+    """The fees of the broker, for agents that learn by trading."""
+
+    def __init__(self, instruments: InstrumentService, costs: CostService, clock: Clock) -> None:
+        self._instruments = instruments
+        self._costs = costs
+        self._clock = clock
+
+    async def of(self, instrument_id: UUID) -> Fee:
+        item = await self._instruments.get(instrument_id, self._clock.now())
+        if item.kind not in {Kind.SHARE, Kind.ETF}:
+            raise ModelInputError("An agent can only trade shares and funds.")
+        return partial(share_fee, self._costs, item)
+
+
 @dataclass(frozen=True)
 class Container:
     settings: Settings
@@ -1259,7 +1288,14 @@ def build_container(
     features = FeatureService(database, clock, calendar, history, indicators, volatility, market_events)
     lucky = float(settings.gates.random_data_test.max_false_pass_rate)
     model_parts = ModelParts(
-        SavedRuns(database), features, history, clock, settings.gates.validation, lucky, version
+        SavedRuns(database),
+        features,
+        history,
+        ShareFees(instruments, costs, clock),
+        clock,
+        settings.gates.validation,
+        lucky,
+        version,
     )
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(

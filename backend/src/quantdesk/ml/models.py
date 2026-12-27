@@ -26,10 +26,14 @@ class Method(StrEnum):
     FORWARD = "forward"
     LSTM = "lstm"
     TRANSFORMER = "transformer"
+    DQN = "dqn"
+    PPO = "ppo"
 
 
 CLASSIC = (Method.LOGISTIC, Method.FOREST, Method.BOOSTING)
 NETWORKS = frozenset({Method.FORWARD, Method.LSTM, Method.TRANSFORMER})
+AGENTS = frozenset({Method.DQN, Method.PPO})
+"""They learn by trading. They do not answer a question, so they are compared by their returns."""
 SEEDS = 5
 """A network depends on where it starts, so each one learns five times."""
 WINDOW = 20
@@ -60,6 +64,8 @@ class Wish:
     seed: int = 1
     source: str = "alpaca"
     prices: str = "split"
+    spread: float = 0.0005
+    """Only for agents: the difference between the buying and the selling price, as a part of the price."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -118,6 +124,29 @@ class MethodLine:
 
 
 @dataclass(frozen=True, slots=True)
+class TradingLine:
+    """One way to trade on the test days, after costs. Every instrument has the same money."""
+
+    name: str
+    total_return: float
+    by_period: tuple[float, ...]
+    trades: float
+    """Purchases and sales. For five starts and for random trading it is the average."""
+    costs: float
+    """Fees and spread, as a part of the money at the start of a test, for all tests together."""
+    held: float
+    """On which part of the days it held something."""
+    seeds: tuple[float, ...] = ()
+    """The total return of each start."""
+    against_nothing: float | None = None
+    """How much better an average day was than doing nothing, in standard errors."""
+    against_holding: float | None = None
+    better_than_random: float | None = None
+    """The part of the random runs that earned less."""
+    passed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class Report:
     lines: tuple[MethodLine, ...]
     """The dummy is the first one."""
@@ -133,6 +162,8 @@ class Report:
     names: tuple[str, ...]
     data: Mapping[str, str]
     notes: tuple[str, ...]
+    trading: tuple[TradingLine, ...] = ()
+    """Only for agents: nothing, holding, random trading, and then the agents."""
 
 
 @dataclass(frozen=True, slots=True)

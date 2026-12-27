@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -11,11 +11,12 @@ from backtest_samples import BEGIN, day_bars
 from validation_samples import MARKS
 
 from quantdesk.core.clock import SimulatedClock
-from quantdesk.core.domain import Bar, Timeframe
+from quantdesk.core.domain import Bar
 from quantdesk.features.models import FeatureKind, FeatureRequest, FeatureSpec, FeatureTable, Leak
-from quantdesk.history.models import Adjustment, BarSet, Series
+from quantdesk.history.models import BarSet, Series
 from quantdesk.ml.labels import LabelSpec
 from quantdesk.ml.models import Method, ModelRun, Report, RunState, Wish
+from quantdesk.ml.rl_env import Fee
 from quantdesk.ml.service import ModelParts, ModelService, ModelWorker
 
 OWNER = uuid4()
@@ -101,13 +102,20 @@ class Runs:
         return can
 
 
+class CentFees:
+    """A cent for each share."""
+
+    async def of(self, instrument_id: UUID) -> Fee:
+        return lambda is_buy, shares, price, day: shares * 0.01
+
+
 class ModelDesk:
     def __init__(self, *closes: Sequence[float]) -> None:
         self.shelf = Shelf({uuid4(): line for line in closes})
         self.runs = Runs()
         last = max(line[-1].end for line in self.shelf.bars_of.values())
         self.clock = SimulatedClock(last + timedelta(days=400))
-        parts = ModelParts(self.runs, self.shelf, self.shelf, self.clock, MARKS, 0.05, "1")
+        parts = ModelParts(self.runs, self.shelf, self.shelf, CentFees(), self.clock, MARKS, 0.05, "1")
         self.service, self.worker = ModelService(parts), ModelWorker(parts)
 
     def wish(self, **changes: Any) -> Wish:
@@ -128,11 +136,3 @@ class ModelDesk:
         found = await self.run(**changes)
         assert found.report is not None, found.problem
         return found.report
-
-
-def series(key: UUID) -> Series:
-    return Series(key, Timeframe.D1, "sample", Adjustment.SPLIT)
-
-
-def midnight(day: date) -> datetime:
-    return datetime(day.year, day.month, day.day, tzinfo=UTC)

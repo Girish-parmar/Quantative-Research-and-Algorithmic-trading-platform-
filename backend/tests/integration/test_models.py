@@ -1,6 +1,7 @@
 """Models through the queue, the database, the real features and the routes."""
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -8,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 from backtest_samples import day_bars
 from integration_helpers import add_share, browser, sign_in
+from ledger_samples import FUTURE
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 from validation_samples import momentum
@@ -20,6 +22,7 @@ from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.domain import Timeframe
 from quantdesk.features.models import FeatureKind, FeatureSpec
 from quantdesk.history.models import Adjustment, Incoming, RawBar, Series
+from quantdesk.ml.errors import ModelInputError
 from quantdesk.ml.labels import LabelSpec
 from quantdesk.ml.models import Method, ModelRun, RunState, Wish
 from quantdesk.ml.repository import GONE, MOST_TRIES, SavedRuns
@@ -91,6 +94,22 @@ async def test_a_run_from_the_wish_to_the_report(container: Container, items: tu
     with pytest.raises(ProgrammingError, match="permission denied"):
         async with container.database.transaction() as session:
             await session.execute(text("delete from model_runs"))
+
+
+async def test_agents_with_the_real_fees(
+    container: Container, items: tuple[UUID, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("quantdesk.ml.rl_agents._STEPS", 1200)  # enough to see that all parts fit together
+    item = await ask(container, wish(items, methods=(Method.PPO,), parts=2))
+    await work(container)
+    done = await container.models.get(item.id)
+    assert done.report is not None, done.problem
+    assert [line.name for line in done.report.trading] == ["nothing", "holding", "random", "ppo"]
+    assert done.report.trading[1].trades == 4
+    assert done.report.trading[1].costs > 4 * 0.00025 * 0.98 / 2  # the spread alone would be this
+    await container.instruments.add(replace(FUTURE, valid_from=container.clock.now()), {})
+    with pytest.raises(ModelInputError, match="only trade shares"):
+        await container.model_parts.fees.of(FUTURE.id)
 
 
 async def test_a_feature_that_knows_too_much_stops_the_run(container: Container) -> None:
