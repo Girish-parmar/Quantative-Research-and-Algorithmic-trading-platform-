@@ -33,6 +33,7 @@ from quantdesk.indicators.api import indicators_router
 from quantdesk.instruments.api import instruments_router
 from quantdesk.livedata.api import live_router
 from quantdesk.market_events.api import events_router
+from quantdesk.ml.api import models_router
 from quantdesk.notifications.api import notifications_router
 from quantdesk.operations.api import operations_router
 from quantdesk.optimize.api import optimizations_router
@@ -109,6 +110,7 @@ def create_app(container: Container) -> FastAPI:
     app.include_router(backtests_router(container.backtests))
     app.include_router(validations_router(container.validations))
     app.include_router(optimizations_router(container.optimizations))
+    app.include_router(models_router(container.models))
     app.include_router(plans_router(container.plans))
     app.include_router(brokers_router(container.brokers))
     app.include_router(orders_router(container.orders))

@@ -85,6 +85,8 @@ from quantdesk.market_events.models import EventKind
 from quantdesk.market_events.ports import EventReader
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
+from quantdesk.ml.repository import SavedRuns
+from quantdesk.ml.service import ModelParts, ModelService
 from quantdesk.notifications.channels import build_channels
 from quantdesk.notifications.models import Notice, Severity
 from quantdesk.notifications.service import NotificationService, Recipients
@@ -1094,6 +1096,8 @@ class Container:
     validations: ValidationService
     optimizations: OptimizeService
     plans: PlanService
+    model_parts: ModelParts
+    models: ModelService
     portfolio: PortfolioService
     performance: PerformanceService
     daily: DailyFacts
@@ -1252,6 +1256,11 @@ def build_container(
             slippage,
         )
     )
+    features = FeatureService(database, clock, calendar, history, indicators, volatility, market_events)
+    lucky = float(settings.gates.random_data_test.max_false_pass_rate)
+    model_parts = ModelParts(
+        SavedRuns(database), features, history, clock, settings.gates.validation, lucky, version
+    )
     health = HealthChecks(database, redis, bus, clock, settings.operations)
     return Container(
         settings=settings,
@@ -1325,7 +1334,9 @@ def build_container(
         orders=orders,
         engine=engine,
         emergency=emergency,
-        features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
+        features=features,
+        model_parts=model_parts,
+        models=ModelService(model_parts),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
     )

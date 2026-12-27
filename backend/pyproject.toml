@@ -18,6 +18,7 @@ dependencies = [
     "pyarrow==27.0.0",
     "pydantic==2.14.4",
     "redis==8.2.1",
+    "scikit-learn==1.10.0",
     "sqlalchemy[asyncio]==2.1.10",
     "tzdata==2026.6",
     "uvicorn[standard]==0.58.0",
@@ -59,8 +60,8 @@ mypy_path = "src:tests/integration:tests/fixtures:tests/contract"
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["pyarrow.*"]
-ignore_missing_imports = true   # it has no type information
+module = ["pyarrow.*", "sklearn.*"]
+ignore_missing_imports = true   # they have no type information
 
 [dependency-groups]
 dev = [

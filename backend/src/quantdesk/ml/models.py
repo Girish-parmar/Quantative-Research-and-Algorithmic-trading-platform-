@@ -1,0 +1,132 @@
+"""A wish for a model, what it learns from, and how good it was on days that it did not know."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+from enum import StrEnum
+from uuid import UUID
+
+import numpy as np
+
+from quantdesk.features.models import FeatureSpec
+from quantdesk.ml.labels import LabelSpec
+
+type Array = np.ndarray[tuple[int, ...], np.dtype[np.float64]]
+type Places = np.ndarray[tuple[int, ...], np.dtype[np.intp]]
+type Numbers = dict[str, Array]
+"""A model that has learned. It is only numbers, so reading a saved one never runs any code."""
+
+
+class Method(StrEnum):
+    DUMMY = "dummy"
+    """Knows only how often the answer was "up". A model that is not better than this is useless."""
+    LOGISTIC = "logistic"
+    FOREST = "forest"
+    BOOSTING = "boosting"
+
+
+class RunState(StrEnum):
+    WAITING = "waiting"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    STOPPED = "stopped"
+
+
+@dataclass(frozen=True, slots=True)
+class Wish:
+    """Daily bars only (my choice)."""
+
+    instrument_ids: tuple[UUID, ...]
+    start: date
+    end: date
+    features: tuple[FeatureSpec, ...]
+    label: LabelSpec
+    methods: tuple[Method, ...]
+    """The dummy is always added."""
+    parts: int = 4
+    """The later half of the days is divided into so many tests. Before each one the model learns again."""
+    seed: int = 1
+    source: str = "alpaca"
+    prices: str = "split"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Samples:
+    """One row for each instrument and day, in time order."""
+
+    x: Array
+    y: Array
+    begins: Array
+    """When the features were known, in seconds."""
+    ends: Array
+    """When the answer was known."""
+    items: Places
+    """Which instrument."""
+
+
+@dataclass(frozen=True, slots=True)
+class Period:
+    """One test, and what the models knew before it."""
+
+    learned_until: datetime
+    """The last answer that was learned."""
+    first: datetime
+    last: datetime
+    train_rows: int
+    test_rows: int
+
+
+@dataclass(frozen=True, slots=True)
+class Score:
+    log_loss: float
+    """How wrong the probabilities were. Smaller is better."""
+    brier: float
+    auc: float | None
+    """0.5 is guessing and 1 is perfect. None if all answers were the same."""
+    right: float
+    """How often the likelier answer was the right one."""
+
+
+@dataclass(frozen=True, slots=True)
+class MethodLine:
+    method: Method
+    score: Score
+    by_period: tuple[Score, ...]
+    better: float | None
+    """How much smaller the log loss is than that of the dummy, for an average day."""
+    sureness: float | None
+    """The same in standard errors. Days that share a part of their answer do not count twice."""
+    passed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Report:
+    lines: tuple[MethodLine, ...]
+    """The dummy is the first one."""
+    periods: tuple[Period, ...]
+    best: Method | None
+    """The best one that passed."""
+    needed: float
+    """The sureness that was needed. It grows with the number of attempts."""
+    attempts: int
+    """All different models that were tried on these instruments and days, also failed ones."""
+    rows: int
+    up_share: float
+    names: tuple[str, ...]
+    data: Mapping[str, str]
+    notes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRun:
+    id: UUID
+    wish: Wish
+    state: RunState
+    progress: float
+    problem: str
+    code_version: str
+    asked_by: UUID
+    asked_at: datetime
+    finished_at: datetime | None
+    report: Report | None
