@@ -128,11 +128,10 @@ def clock() -> SimulatedClock:
     return SimulatedClock(datetime(2025, 1, 2, 14, 30, tzinfo=UTC))
 
 
-def load_limits() -> object:
+def load_limits() -> dict[str, object]:
     """The owner's real limits."""
-    return tomllib.loads((BACKEND.parent / "config/risk_limits.toml").read_text(), parse_float=Decimal)[
-        "order"
-    ]
+    limits = tomllib.loads((BACKEND.parent / "config/risk_limits.toml").read_text(), parse_float=Decimal)
+    return {"order_limits": limits.pop("order"), "risk_limits": limits}
 
 
 @pytest.fixture
@@ -161,7 +160,7 @@ def settings(database_settings: DatabaseSettings, redis_settings: RedisSettings,
             "notifications": {"email_host": "", "email_port": 587, "email_user": "", "email_from": ""},
             "operations": {"backup_directory": tmp_path, "backups_kept": 2, "min_free_disk": 0.01},
             "history": {"directory": tmp_path / "history"},
-            "order_limits": load_limits(),
+            **load_limits(),
         }
     )
 

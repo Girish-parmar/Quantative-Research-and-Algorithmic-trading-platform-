@@ -50,6 +50,8 @@ from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.parameters.service import ParameterService
+from quantdesk.risk.repository import SavedDecisions
+from quantdesk.risk.service import RiskEngine, RiskService
 from quantdesk.scanner.conditions import MeasureValue, View
 from quantdesk.scanner.service import ScannerService
 from quantdesk.settings.service import SettingsService
@@ -81,6 +83,7 @@ class Container:
     secrets: SecretStore
     audit: AuditTrail
     users: UserService
+    risk: RiskService
     instruments: InstrumentService
     calendar: TradingCalendar
     market_events: MarketEventService
@@ -392,6 +395,12 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         secrets=secrets,
         audit=AuditTrail(database, clock),
         users=UserService(database, access, settings.security.max_people),
+        risk=RiskService(
+            RiskEngine(settings.order_limits, settings.risk_limits),
+            SavedDecisions(database),
+            market_events,
+            clock,
+        ),
         instruments=instruments,
         calendar=calendar,
         market_events=market_events,

@@ -19,7 +19,7 @@ DEFAULT_FILE = Path(__file__).resolve().parents[4] / "config" / "default.toml"
 
 
 _LIMITS_FILE = "risk_limits.toml"
-_LIMITS = "order_limits"
+_LIMITS = {"order_limits", "risk_limits"}
 _SECRETS = {"password", "admin_password", "master_key", "email_password", "telegram_token"}
 
 
@@ -128,6 +128,40 @@ class OrderLimits(_Section):
     max_option_spread: Decimal = Field(gt=0, le=1)
 
 
+class LiveLimits(_Section):
+    enabled: bool
+    require_approval_per_order: bool
+
+
+class EligibilityLimits(_Section):
+    options_confirmed: bool
+    futures_confirmed: bool
+
+
+class PortfolioLimits(_Section):
+    max_position: Decimal = Field(gt=0, le=1)
+    max_total_exposure: Decimal = Field(gt=0)
+    max_futures_margin: Decimal = Field(gt=0, le=1)
+    max_loss_in_10_percent_move: Decimal = Field(gt=0, le=1)
+    allow_undefined_risk_options: bool
+
+
+class LossLimits(_Section):
+    max_daily_loss: Decimal = Field(gt=0, le=1)
+    max_drawdown: Decimal = Field(gt=0, le=1)
+    max_orders_per_minute: int = Field(gt=0)
+    max_entries_per_strategy_per_day: int = Field(gt=0)
+
+
+class RiskLimits(_Section):
+    """The rest of the owner's file."""
+
+    live: LiveLimits
+    eligibility: EligibilityLimits
+    portfolio: PortfolioLimits
+    loss: LossLimits
+
+
 class LoggingSettings(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
@@ -143,6 +177,7 @@ class Settings(_Section):
     operations: OperationsSettings
     history: HistorySettings
     order_limits: OrderLimits
+    risk_limits: RiskLimits
 
 
 def _read_file(path: Path) -> dict[str, Any]:
@@ -171,9 +206,11 @@ def _apply_environment(values: dict[str, Any], environment: Mapping[str, str]) -
 def load_settings(path: Path, environment: Mapping[str, str]) -> Settings:
     values = _read_file(path)
     _apply_environment(values, environment)
-    if _LIMITS in values:
-        raise ConfigError(f"order limits can only be set in {_LIMITS_FILE}")
-    values[_LIMITS] = _read_file(path.with_name(_LIMITS_FILE)).get("order", {})
+    if _LIMITS & set(values):
+        raise ConfigError(f"limits can only be set in {_LIMITS_FILE}")
+    limits = _read_file(path.with_name(_LIMITS_FILE))
+    values["order_limits"] = limits.pop("order", {})
+    values["risk_limits"] = limits
     try:
         return Settings.model_validate(values)
     except ValidationError as error:

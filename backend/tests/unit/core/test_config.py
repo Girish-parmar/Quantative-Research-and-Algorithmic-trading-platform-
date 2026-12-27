@@ -106,11 +106,16 @@ def test_the_owner_password_is_optional_and_hidden() -> None:
     assert SECRET not in repr(settings)
 
 
-def test_the_order_limits_come_only_from_the_owners_file(tmp_path: Path) -> None:
+def test_the_limits_come_only_from_the_owners_file(tmp_path: Path) -> None:
+    risk = load_settings(DEFAULT, ENV).risk_limits
+    assert (risk.live.enabled, risk.eligibility.options_confirmed) == (False, False)
+    assert (str(risk.portfolio.max_position), str(risk.loss.max_daily_loss)) == ("0.10", "0.02")
     limits = load_settings(DEFAULT, ENV).order_limits
     assert (limits.max_price_age_seconds, str(limits.max_option_spread)) == (5, "0.10")
     with pytest.raises(ConfigError, match="risk_limits"):
         load_settings(DEFAULT, ENV | {"QUANTDESK__ORDER_LIMITS__MAX_PRICE_AGE_SECONDS": "600"})
+    with pytest.raises(ConfigError, match="risk_limits"):
+        load_settings(changed(tmp_path, "[trading]", "[risk_limits.live]\nenabled = true\n[trading]"), ENV)
     with pytest.raises(ConfigError, match="risk_limits"):
         load_settings(
             changed(tmp_path, "[trading]", "[order_limits]\nmax_price_age_seconds = 600\n[trading]"), ENV

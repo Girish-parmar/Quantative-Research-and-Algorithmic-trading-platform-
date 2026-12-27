@@ -72,6 +72,8 @@ EXPECTED = {
     "GET /api/v1/scans": P.VIEW,
     "GET /api/v1/scans/{scan_id}": P.VIEW,
     "POST /api/v1/scans/{scan_id}/run": P.RESEARCH,
+    "GET /api/v1/risk/limits": P.VIEW,
+    "GET /api/v1/risk/decisions": P.VIEW,
     "GET /api/v1/notifications": P.SIGNED_IN,
     "GET /api/v1/operations/health": P.MANAGE_SYSTEM,
     "GET /api/v1/operations/errors": P.MANAGE_SYSTEM,
