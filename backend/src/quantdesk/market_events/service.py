@@ -96,6 +96,18 @@ class MarketEventService:
         async with self._database.transaction() as session:
             return await EventRepository(session).known(ids, start, end, as_of)
 
+    async def splits_of_many(
+        self, instrument_ids: Sequence[UUID], start: datetime, end: datetime, *, as_of: datetime
+    ) -> dict[UUID, list[datetime]]:
+        """When each of these had a split, as known at `as_of`, with one question to the database."""
+        async with self._database.transaction() as session:
+            events = await EventRepository(session).known(instrument_ids, start, end, as_of)
+        found: dict[UUID, list[datetime]] = {}
+        for event in events:
+            if event.kind is EventKind.SPLIT and event.instrument_id is not None:
+                found.setdefault(event.instrument_id, []).append(event.starts_at)
+        return found
+
     async def restrictions(self, instrument_id: UUID, *, as_of: datetime) -> list[MarketEvent]:
         """What limits trading at this moment. An option also has those of its share."""
         found = await self.between(instrument_id, as_of, as_of, as_of=as_of)

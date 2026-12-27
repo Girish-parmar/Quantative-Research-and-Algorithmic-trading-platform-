@@ -1,6 +1,6 @@
 """Add, find, rename and adjust instruments."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
@@ -65,6 +65,13 @@ class InstrumentService:
         """An ended instrument can still be read, so that old orders stay readable."""
         async with self._database.transaction() as session:
             return await self._read(session, instrument_id, as_of)
+
+    async def get_many(self, instrument_ids: Sequence[UUID], as_of: datetime) -> dict[UUID, Instrument]:
+        """The same answers as `get`, with one question to the database. Unknown ones are left out."""
+        async with self._database.transaction() as session:
+            rows = list(await InstrumentRepository(session).get_many(instrument_ids))
+            names = await SymbolMap(session).own_names([row.id for row in rows], as_of)
+        return {row.id: to_instrument(row, names[row.id]) for row in rows if row.id in names}
 
     async def to_symbol(self, instrument_id: UUID, source: Source, as_of: datetime) -> str:
         async with self._database.transaction() as session:

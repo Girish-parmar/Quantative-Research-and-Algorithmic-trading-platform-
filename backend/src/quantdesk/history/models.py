@@ -4,7 +4,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
+from typing import Any
 from uuid import UUID
+
+import numpy as np
 
 from quantdesk.core.domain import Bar, Timeframe
 
@@ -100,6 +103,19 @@ class Batch:
     findings: tuple[Finding, ...]
     bar_count: int
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Columns:
+    """The bars of one instrument as plain numbers, for research on many instruments at once."""
+
+    start: np.ndarray[Any, np.dtype[np.float64]]
+    """In seconds since 1970 (UTC)."""
+    open: np.ndarray[Any, np.dtype[np.float64]]
+    high: np.ndarray[Any, np.dtype[np.float64]]
+    low: np.ndarray[Any, np.dtype[np.float64]]
+    close: np.ndarray[Any, np.dtype[np.float64]]
+    volume: np.ndarray[Any, np.dtype[np.float64]]
 
 
 @dataclass(frozen=True, slots=True)

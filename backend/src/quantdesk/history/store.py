@@ -5,16 +5,19 @@ from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from hashlib import sha256
+from itertools import pairwise
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import duckdb
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 from quantdesk.core.domain import Bar, Timeframe
 from quantdesk.history.errors import ChangedFileError
-from quantdesk.history.models import StoredFile
+from quantdesk.history.models import Columns, StoredFile
 from quantdesk.history.quality import DECIMALS
 
 _NUMBER = pa.decimal128(24, DECIMALS)
@@ -27,6 +30,8 @@ _SCHEMA = pa.schema(
     ]
 )
 _READ_ONLY = 0o400
+_EXACT = 2**53
+"""Up to here every whole number is an exact float."""
 
 # Time limits come first. Otherwise a later correction could hide the bar that was known then.
 _NEWEST = """
@@ -71,18 +76,41 @@ class HistoryStore:
         self, files: Sequence[tuple[int, StoredFile]], start: datetime, end: datetime, as_of: datetime
     ) -> list[Bar]:
         """Every file comes with its version number. The newest version of a bar wins."""
+        table = self._newest(files, start, end, as_of)
+        return [] if table is None else [_to_bar(row) for row in table.to_pylist()]
+
+    def read_columns(
+        self, files: Sequence[tuple[int, StoredFile]], start: datetime, end: datetime, as_of: datetime
+    ) -> dict[UUID, Columns]:
+        """The same bars as `read_bars`, for many instruments at once and without exact decimals."""
+        table = self._newest(files, start, end, as_of)
+        if table is None or not table.num_rows:
+            return {}
+        ids = table.column("instrument_id").combine_chunks().dictionary_encode()
+        numbers = ids.indices.to_numpy()
+        moments = table.column("start").cast(pa.int64()).to_numpy() / 1e6
+        prices = [to_floats(table.column(name)) for name in Columns.__slots__[1:]]
+        edges = [0, *(np.flatnonzero(np.diff(numbers)) + 1).tolist(), len(numbers)]
+        names = ids.dictionary.to_pylist()
+        return {
+            UUID(names[numbers[first]]): Columns(*(line[first:last] for line in (moments, *prices)))
+            for first, last in pairwise(edges)
+        }
+
+    def _newest(
+        self, files: Sequence[tuple[int, StoredFile]], start: datetime, end: datetime, as_of: datetime
+    ) -> pa.Table | None:
         tables = []
         for number, file in files:
-            table = pq.read_table(pa.BufferReader(self._read(file)))
+            table = pq.ParquetFile(pa.BufferReader(self._read(file))).read(use_threads=False)
             tables.append(table.append_column("number", pa.array([number] * table.num_rows, pa.int64())))
         if not tables:
-            return []
+            return None
         with duckdb.connect(config={"enable_external_access": "false"}) as query:
             query.execute("SET TimeZone = 'UTC'")
             query.register("bars", pa.concat_tables(tables))
             limits = {"as_of": as_of, "start": start, "end": end}
-            rows = query.sql(_NEWEST, params=limits).to_arrow_table().to_pylist()
-        return [_to_bar(row) for row in rows]
+            return query.sql(_NEWEST, params=limits).to_arrow_table()
 
     def _save(self, name: str, data: bytes) -> StoredFile:
         path = self._root / name
@@ -112,6 +140,21 @@ class HistoryStore:
                 "A saved data file was changed.", action="Do not use old results. Download this data again."
             )
         return data
+
+
+def to_floats(column: pa.ChunkedArray) -> np.ndarray[Any, np.dtype[np.float64]]:
+    """The nearest float of every decimal, as `float(value)` gives it. Arrow's own cast can miss it."""
+    values = column.cast(_NUMBER).combine_chunks()
+    words = np.frombuffer(values.buffers()[1], dtype="<i8").reshape(-1, 2)
+    low, high = words[values.offset : values.offset + len(values)].T
+    scale = 10**DECIMALS
+    whole = low % scale == 0
+    # One division of two exact numbers rounds once, so the result is right.
+    result: np.ndarray[Any, np.dtype[np.float64]] = np.where(whole, low // scale, low / scale)
+    exact = (high == 0) & (low >= 0) & ((low < _EXACT) | (whole & (low // scale < _EXACT)))
+    for index in np.flatnonzero(~exact).tolist():
+        result[index] = float(values[index].as_py())
+    return result
 
 
 def _to_bar(row: dict[str, object]) -> Bar:

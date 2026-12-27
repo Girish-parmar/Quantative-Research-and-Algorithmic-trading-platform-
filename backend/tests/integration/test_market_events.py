@@ -156,3 +156,21 @@ async def test_earnings_over_time_give_the_same_answers_one_by_one(container: Co
         assert together == [await events.next_earnings(item, as_of=day) for day in days]
     assert len({answer.at for answer in await events.earnings_over_time(share, days)}) == 5
     assert await events.earnings_over_time(share, []) == []
+
+
+async def test_splits_of_many_are_the_same_as_one_by_one(container: Container) -> None:
+    shares = [await add_share(container, name) for name in ("AAA", "BBB", "CCC")]
+    now = container.clock.now()
+    begin, end = now - timedelta(days=30), now
+    for share, days in ((shares[0], 5), (shares[0], 9), (shares[1], 40)):
+        event = NewEvent(
+            EventKind.SPLIT, share, now - timedelta(days=days), None, now - timedelta(days=days + 1), "s", "x"
+        )
+        await container.market_events.record(event, by=uuid4())
+    await container.market_events.record(earnings(shares[2]), by=uuid4())
+    for as_of in (now, now - timedelta(days=8)):
+        many = await container.market_events.splits_of_many(shares, begin, end, as_of=as_of)
+        for share in shares:
+            found = await container.market_events.between(share, begin, end, as_of=as_of)
+            assert many.get(share, []) == [e.starts_at for e in found if e.kind is EventKind.SPLIT]
+    assert set(many) == {shares[0]}

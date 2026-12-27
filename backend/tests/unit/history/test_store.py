@@ -1,12 +1,18 @@
 from datetime import timedelta
+from decimal import Decimal as D
 from pathlib import Path
+from uuid import UUID
 
+import pyarrow as pa
 import pytest
 from history_samples import END, SPY, START, clean
+from hypothesis import given
+from hypothesis import strategies as st
 
 from quantdesk.core.domain import Timeframe
 from quantdesk.history.errors import ChangedFileError
-from quantdesk.history.store import HistoryStore
+from quantdesk.history.quality import DECIMALS
+from quantdesk.history.store import HistoryStore, to_floats
 
 WHERE = ("US", "etf", Timeframe.M5)
 
@@ -70,3 +76,33 @@ def test_a_correction_replaces_only_its_own_bars(store: HistoryStore) -> None:
         (2, f) for f in store.save_bars(*WHERE, better)
     ]
     assert store.read_bars(files, START, END, END) == [*first[:5], *better, *first[8:]]
+
+
+def test_many_instruments_at_once_give_the_same_bars(store: HistoryStore) -> None:
+    """Exactly the same floats as one by one, with corrections and with what was known then."""
+    others = [UUID(int=number) for number in range(1, 5)]
+    files, singles = [], {}
+    for number, item in enumerate(others):
+        bars = [bar.checked(item) for bar in clean(seed=number)]
+        better = [bar.checked(item) for bar in clean(seed=number + 50)][5:8]
+        own = [(1, f) for f in store.save_bars(*WHERE, bars)] + [
+            (2, f) for f in store.save_bars(*WHERE, better)
+        ]
+        files += own
+        singles[item] = own
+    for moment in (END, bars[20].end):
+        found = store.read_columns(files, START, END, moment)
+        assert list(found) == others
+        for item, columns in found.items():
+            expected = store.read_bars(singles[item], START, END, moment)
+            assert columns.start.tolist() == [bar.start.timestamp() for bar in expected]
+            for name in ("open", "high", "low", "close", "volume"):
+                assert getattr(columns, name).tolist() == [float(getattr(bar, name)) for bar in expected]
+    assert store.read_columns([], START, END, END) == {}
+    assert store.read_columns(files, START, END, START) == {}
+
+
+@given(st.lists(st.decimals(min_value=0, max_value=D(10) ** 15, places=DECIMALS), min_size=1, max_size=50))
+def test_every_decimal_becomes_the_nearest_float(values: list[D]) -> None:
+    column = pa.chunked_array([pa.array(values, pa.decimal128(24, DECIMALS))])
+    assert to_floats(column).tolist() == [float(value) for value in values]

@@ -12,8 +12,10 @@ from quantdesk.core.domain import Bar, Timeframe, TradingCalendar
 from quantdesk.core.errors import AppError
 from quantdesk.history.errors import BadDataError, DownloadNotFoundError, HistoryError, NoHistoryError
 from quantdesk.history.models import (
+    Adjustment,
     BarSet,
     Batch,
+    Columns,
     Download,
     DownloadState,
     Finding,
@@ -115,6 +117,28 @@ class HistoryService:
         version = version or batches[-1].id
         missing = expected - len(bars)
         return BarSet(series, as_of, tuple(bars), version, _fingerprint(bars), missing)
+
+    async def columns(
+        self,
+        instrument_ids: Sequence[UUID],
+        timeframe: Timeframe,
+        source: str,
+        adjustment: Adjustment,
+        start: datetime,
+        *,
+        as_of: datetime,
+    ) -> dict[UUID, Columns]:
+        """Bars of many instruments that start from `start` on and were known at `as_of`.
+
+        An instrument without prices is not in the answer. The caller has checked that they may be used.
+        """
+        async with self._database.transaction() as session:
+            repository = HistoryRepository(session)
+            batches = await repository.accepted_for_many(
+                instrument_ids, timeframe, source, adjustment, start, as_of
+            )
+            files = await repository.bar_files(batches)
+        return await asyncio.to_thread(self._store.read_columns, files, start, as_of, as_of)
 
     async def batches(self, instrument_id: UUID) -> list[Batch]:
         async with self._database.transaction() as session:

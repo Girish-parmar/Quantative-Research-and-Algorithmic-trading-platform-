@@ -1,11 +1,13 @@
 """The only place where adapters are chosen and connected."""
 
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import numpy as np
 from httpx import AsyncClient
 from pydantic import SecretStr
 from redis.asyncio import Redis
@@ -25,10 +27,12 @@ from quantdesk.core.logging import register_secret
 from quantdesk.core.redis_bus import RedisBus
 from quantdesk.costs.service import CostService
 from quantdesk.features.service import FeatureService
+from quantdesk.history.models import Adjustment, Columns
 from quantdesk.history.ports import HistorySource
 from quantdesk.history.providers.alpaca import AlpacaHistory, Keys
 from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
+from quantdesk.indicators.models import Bars
 from quantdesk.indicators.sandbox import Sandbox
 from quantdesk.indicators.service import IndicatorService
 from quantdesk.instruments.models import Kind
@@ -46,17 +50,22 @@ from quantdesk.operations.health import HealthChecks
 from quantdesk.operations.service import OperationsService
 from quantdesk.options_analytics.service import OptionsAnalyticsService
 from quantdesk.parameters.service import ParameterService
+from quantdesk.scanner.conditions import MeasureValue, View
+from quantdesk.scanner.service import ScannerService
 from quantdesk.settings.service import SettingsService
 from quantdesk.slippage.errors import IlliquidError
 from quantdesk.slippage.liquidity import Limits, check_liquidity
 from quantdesk.slippage.models import Market
 from quantdesk.slippage.service import SlippageService
 from quantdesk.users.service import UserService
+from quantdesk.volatility.models import Measure
 from quantdesk.volatility.service import VolatilityService
 
 _REDIS_SECONDS = 5
 _NEW_YORK = ZoneInfo("America/New_York")
 _QUARTER = timedelta(days=100)
+_FIRST_DAY = datetime(2000, 1, 1, tzinfo=_NEW_YORK)
+"""The calendar of trading days begins here."""
 ALPACA_KEY, ALPACA_SECRET = "alpaca.paper.key", "alpaca.paper.secret"
 
 
@@ -89,6 +98,7 @@ class Container:
     volatility: VolatilityService
     features: FeatureService
     options_analytics: OptionsAnalyticsService
+    scanner: ScannerService
     notifications: NotificationService
     operations: OperationsService
 
@@ -204,6 +214,137 @@ class EntrySize:
         return None
 
 
+class StoredBars:
+    """Lets the scanner read the last bars of many instruments."""
+
+    def __init__(
+        self,
+        history: HistoryService,
+        instruments: InstrumentService,
+        calendar: TradingCalendar,
+        events: MarketEventService,
+    ) -> None:
+        self._history = history
+        self._instruments = instruments
+        self._calendar = calendar
+        self._events = events
+
+    async def recent(
+        self,
+        instrument_ids: Sequence[UUID],
+        timeframe: Timeframe,
+        source: str,
+        prices: str,
+        count: int,
+        *,
+        as_of: datetime,
+    ) -> list[View]:
+        adjustment = Adjustment(prices)
+        finished = self._finished(timeframe, count, as_of)
+        first = datetime.fromtimestamp(finished[0], UTC)
+        found = await self._history.columns(instrument_ids, timeframe, source, adjustment, first, as_of=as_of)
+
+        known = await self._instruments.get_many(instrument_ids, as_of)
+        splits: dict[UUID, list[datetime]] = {}
+        if adjustment is Adjustment.RAW:
+            ids = {item for i in known.values() for item in (i.id, i.underlying_id) if item is not None}
+            splits = await self._events.splits_of_many(sorted(ids), first, as_of, as_of=as_of)
+        views = []
+        for instrument_id in instrument_ids:
+            view = View(instrument_id, as_of, Bars.of([]), source, prices)
+            item, columns = known.get(instrument_id), found.get(instrument_id)
+            if item is None:
+                view = replace(view, problem="this instrument is not known")
+            elif item.kind is Kind.FUTURE:
+                view = replace(view, problem="the trading hours of futures are not set up yet")
+            elif columns is not None:
+                own = [day for i in (item.id, item.underlying_id) if i for day in splits.get(i, [])]
+                behind = len(finished) - int(np.searchsorted(finished, columns.start[-1], side="right"))
+                view = replace(view, bars=_after_split(columns, own), behind=behind)
+            views.append(view)
+        return views
+
+    def _finished(self, timeframe: Timeframe, count: int, as_of: datetime) -> list[float]:
+        """When each finished bar began. A tenth more than asked, because single bars can be missing."""
+        normal_day = len(self._calendar.next_session(as_of - timedelta(days=10)).bar_times(timeframe))
+        days = count * 11 // 10 // normal_day + 5
+        start = max(as_of - timedelta(days=days * 3 // 2 + 10), _FIRST_DAY)
+        sessions = self._calendar.sessions(start, as_of)
+        bars = (bar for session in sessions for bar in session.bar_times(timeframe))
+        return [begin.timestamp() for begin, end in bars if end <= as_of]
+
+
+def _after_split(columns: Columns, splits: Sequence[datetime]) -> Bars:
+    """Raw prices from before a split cannot be compared with those after it."""
+    cut = 0
+    if splits:
+        midnight = datetime.combine(max(splits).astimezone(_NEW_YORK), time(), _NEW_YORK)
+        cut = int(np.searchsorted(columns.start, midnight.timestamp()))
+    lines = (columns.start, columns.open, columns.high, columns.low, columns.close, columns.volume)
+    return Bars(*(line[cut:] for line in lines))
+
+
+class KnownMeasures:
+    """Lets conditions use the results of the analytics by name."""
+
+    _VOLATILITY = frozenset(
+        {
+            "implied_volatility",
+            "implied_volatility_change",
+            "historical_volatility",
+            "forecast_volatility",
+            "risk_premium",
+        }
+    )
+    _OPTIONS = frozenset(
+        {
+            "build_up_calls",
+            "build_up_puts",
+            "ratio_interest",
+            "ratio_volume",
+            "ratio_modified",
+            "unwinding",
+            "combined",
+        }
+    )
+
+    def __init__(self, volatility: VolatilityService, options: OptionsAnalyticsService) -> None:
+        self._volatility = volatility
+        self._options = options
+
+    @property
+    def names(self) -> frozenset[str]:
+        return self._VOLATILITY | self._OPTIONS | {"seasonality", "rotation"}
+
+    async def read(
+        self, instrument_id: UUID, wanted: Collection[MeasureValue], view: View
+    ) -> dict[MeasureValue, Measure]:
+        """Each report is made only if one of its measures is asked for."""
+        names = {item.name for item in wanted}
+        base = (view.source, Adjustment(view.prices))
+        found: dict[str, Measure] = {}
+        if names & self._VOLATILITY:
+            report = await self._volatility.report(instrument_id, *base, as_of=view.as_of)
+            found |= {measure.name: measure for measure in report.measures}
+            implied, place = report.implied, report.place
+            percentile = {"percentile": place.percentile if place else None}
+            found[implied.name] = replace(implied, details={**implied.details, **percentile})
+        if names & self._OPTIONS:
+            options = await self._options.report(instrument_id, *base, as_of=view.as_of)
+            found |= {measure.name: measure for measure in options.measures}
+        if "seasonality" in names:
+            seasons = await self._options.seasonality(instrument_id, *base, as_of=view.as_of)
+            found["seasonality"] = seasons.today
+        result = {item: found[item.name] for item in wanted if item.name in found}
+        for item in wanted:
+            if item.name == "rotation" and item.benchmark is not None:
+                rotation = await self._options.rotation(
+                    instrument_id, item.benchmark, *base, as_of=view.as_of
+                )
+                result[item] = rotation.measure
+        return result
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -223,6 +364,17 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     company_events = KnownEvents(market_events, instruments)
     volatility = VolatilityService(database, clock, calendar, instruments, history, company_events)
     indicators = IndicatorService(database, clock, Sandbox())
+    options_analytics = OptionsAnalyticsService(
+        database,
+        clock,
+        calendar,
+        instruments,
+        history,
+        volatility,
+        company_events,
+        market_events,
+        EntrySize(settings.order_limits),
+    )
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
     alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
@@ -254,16 +406,13 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         parameters=ParameterService(database, clock),
         volatility=volatility,
         indicators=indicators,
-        options_analytics=OptionsAnalyticsService(
+        options_analytics=options_analytics,
+        scanner=ScannerService(
             database,
             clock,
-            calendar,
-            instruments,
-            history,
-            volatility,
-            company_events,
-            market_events,
-            EntrySize(settings.order_limits),
+            StoredBars(history, instruments, calendar, market_events),
+            indicators,
+            KnownMeasures(volatility, options_analytics),
         ),
         features=FeatureService(database, clock, calendar, history, indicators, volatility, market_events),
         notifications=notifications,

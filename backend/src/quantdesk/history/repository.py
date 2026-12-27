@@ -166,6 +166,26 @@ class HistoryRepository:
         overlap = query.where(BatchRow.start_at < end, BatchRow.end_at > start)
         return (await self._session.scalars(overlap.order_by(BatchRow.number))).all()
 
+    async def accepted_for_many(
+        self,
+        instrument_ids: Sequence[UUID],
+        timeframe: Timeframe,
+        source: str,
+        adjustment: Adjustment,
+        start: datetime,
+        end: datetime,
+    ) -> Sequence[BatchRow]:
+        query = select(BatchRow).where(
+            BatchRow.accepted.is_(True),
+            BatchRow.instrument_id.in_(instrument_ids),
+            BatchRow.timeframe == timeframe,
+            BatchRow.source == source,
+            BatchRow.adjustment == adjustment,
+            BatchRow.start_at < end,
+            BatchRow.end_at > start,
+        )
+        return (await self._session.scalars(query.order_by(BatchRow.number))).all()
+
     async def bar_files(self, batches: Sequence[BatchRow]) -> list[tuple[int, StoredFile]]:
         numbers = {row.id: row.number for row in batches}
         query = select(FileRow).where(FileRow.batch_id.in_(numbers), FileRow.is_original.is_(False))
