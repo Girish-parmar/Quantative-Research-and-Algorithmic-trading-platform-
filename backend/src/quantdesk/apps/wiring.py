@@ -1,8 +1,9 @@
 """The only place where adapters are chosen and connected."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from httpx import AsyncClient
 from pydantic import SecretStr
@@ -28,10 +29,13 @@ from quantdesk.history.service import Downloads, HistoryService
 from quantdesk.history.store import HistoryStore
 from quantdesk.indicators.sandbox import Sandbox
 from quantdesk.indicators.service import IndicatorService
+from quantdesk.instruments.models import Kind
 from quantdesk.instruments.ports import InstrumentReader
 from quantdesk.instruments.service import InstrumentService
 from quantdesk.livedata.ports import PriceSource
 from quantdesk.livedata.service import LiveDataService
+from quantdesk.market_events.models import EventKind
+from quantdesk.market_events.ports import EventReader
 from quantdesk.market_events.providers.us import UsCalendar
 from quantdesk.market_events.service import MarketEventService
 from quantdesk.notifications.channels import build_channels
@@ -42,8 +46,11 @@ from quantdesk.parameters.service import ParameterService
 from quantdesk.settings.service import SettingsService
 from quantdesk.slippage.service import SlippageService
 from quantdesk.users.service import UserService
+from quantdesk.volatility.service import VolatilityService
 
 _REDIS_SECONDS = 5
+_NEW_YORK = ZoneInfo("America/New_York")
+_QUARTER = timedelta(days=100)
 ALPACA_KEY, ALPACA_SECRET = "alpaca.paper.key", "alpaca.paper.secret"
 
 
@@ -73,6 +80,7 @@ class Container:
     http: AsyncClient
     parameters: ParameterService
     indicators: IndicatorService
+    volatility: VolatilityService
     notifications: NotificationService
     operations: OperationsService
 
@@ -144,6 +152,30 @@ class RecentMinutes:
         return [bar.checked(instrument_id) for bar in fetched.bars]
 
 
+class KnownEvents:
+    """Lets the analytics see splits and earnings."""
+
+    def __init__(self, events: EventReader, instruments: InstrumentReader) -> None:
+        self._events = events
+        self._instruments = instruments
+
+    async def splits(
+        self, instrument_id: UUID, start: datetime, end: datetime, *, as_of: datetime
+    ) -> list[date]:
+        found = await self._events.between(instrument_id, start, end, as_of=as_of)
+        return [e.starts_at.astimezone(_NEW_YORK).date() for e in found if e.kind is EventKind.SPLIT]
+
+    async def had_earnings(
+        self, instrument_id: UUID, start: datetime, end: datetime, *, as_of: datetime
+    ) -> bool | None:
+        """Companies report every quarter. If none is known for that long, a date is missing."""
+        if (await self._instruments.get(instrument_id, as_of)).kind is not Kind.SHARE:
+            return False
+        found = await self._events.between(instrument_id, start - _QUARTER, end, as_of=as_of)
+        dates = [event.starts_at for event in found if event.kind is EventKind.EARNINGS]
+        return any(start < moment <= end for moment in dates) if dates else None
+
+
 def build_container(settings: Settings, clock: Clock | None = None) -> Container:
     _register_secrets(settings)
     clock = clock or SystemClock()
@@ -159,6 +191,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
     instruments, calendar = InstrumentService(database), UsCalendar()
     store = HistoryStore(settings.history.directory)
     history = HistoryService(database, clock, instruments, calendar, store)
+    market_events = MarketEventService(database, clock, instruments)
     secrets, http = SecretStore(database, clock, box), AsyncClient()
     # Interactive Brokers joins in T065, when there is a connection to IB Gateway.
     alpaca = AlpacaHistory(http, _alpaca_keys(secrets), calendar, clock)
@@ -178,7 +211,7 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         users=UserService(database, access, settings.security.max_people),
         instruments=instruments,
         calendar=calendar,
-        market_events=MarketEventService(database, clock, instruments),
+        market_events=market_events,
         history=history,
         downloads=Downloads(database, clock, instruments, history, {"alpaca": alpaca}),
         max_price_age=max_price_age,
@@ -188,6 +221,9 @@ def build_container(settings: Settings, clock: Clock | None = None) -> Container
         price_source=None,
         http=http,
         parameters=ParameterService(database, clock),
+        volatility=VolatilityService(
+            database, clock, calendar, instruments, history, KnownEvents(market_events, instruments)
+        ),
         indicators=IndicatorService(database, clock, Sandbox()),
         notifications=notifications,
         operations=OperationsService(database, clock, bus, notifications, health),
