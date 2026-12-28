@@ -444,10 +444,10 @@ def test_f16_disk_low_produces_an_alert_code() -> None:
 
 def test_f16_docker_logs_are_limited() -> None:
     """The base Compose file limits each container's log to 5 x 20 MB."""
-    compose = Path(__file__).resolve().parents[3] / "infra" / "docker-compose.yml"
-    if not compose.exists():
-        pytest.skip("No Compose file")
     import yaml
+
+    compose = Path(__file__).resolve().parents[3] / "infra" / "docker-compose.yml"
+    assert compose.exists(), "infra/docker-compose.yml must exist"
 
     with compose.open() as f:
         data = yaml.safe_load(f)
