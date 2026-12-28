@@ -231,6 +231,8 @@ BAD: list[tuple[dict[str, Any], str]] = [
     ({"sizing": {"method": "all_in"}}, "main.sizing"),
     ({"sizing": {"method": "share_of_equity", "share": "$x"}}, "x has no value"),
     ({"sizing": {"method": "risk_per_trade", "risk": 0.01}}, "stop_loss_pct"),
+    ({"sizing": {"method": "share_of_equity", "share": float("inf")}}, "must have an end"),
+    ({"sizing": {"method": "share_of_equity", "share": float("nan")}}, "must have an end"),
     ({"stop_loss_pct": 1.5}, "stop_loss_pct"),
     ({"adjustments": adjustment(mode="continuous")}, "max_times"),
     ({"adjustments": adjustment(max_times=2, minutes_between=5)}, "max_times"),

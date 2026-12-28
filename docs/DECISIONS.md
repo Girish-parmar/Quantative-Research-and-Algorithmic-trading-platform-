@@ -325,6 +325,12 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-317 | 2026-12-28 | T101 | A copy is restored only into an empty app. It is read completely and compared before anything changes. After that the ledger, the broker and all stored secrets are checked, and nothing is started by itself. | The old computer may still trade the same account. Two of them must never do that. |
 | D-318 | 2026-12-28 | T101 | The logs of each service are cut at 5 files of 20 MB *(my choice)*. The records in the database are never cut. | A full disk must not come from the logs. |
 | D-319 | 2026-12-28 | T101 | Our own program is kept apart from the libraries inside the image. A new version adds about 3 MB to the disk, not 1.9 GB. | Updates and tests filled the disk. |
+| D-320 | 2026-12-28 | T102 | The zero character is refused in every request, before anything else reads it. | PostgreSQL cannot store it, and nobody types it. |
+| D-321 | 2026-12-28 | T102 | Accounts, strategies, tests and prices belong to the whole desk. Personal are only the login, alerts, personal settings and the own name. For these, no request carries the ID of a person, except in the pages of the owner. | One small group trades together. So there is no "other person's data" to reach by changing an ID. |
+| D-322 | 2026-12-28 | T102 | Programs that the app never uses are removed from its container: perl, pip, apt, mount and login tools. | 73 high findings became 22. What is not there needs no repair. |
+| D-323 | 2026-12-28 | T102 | Caddy is built again from its newest version with a repaired Go and two repaired libraries, until a newer Caddy exists. | It is the only part that is open to the internet. |
+| D-324 | 2026-12-28 | T102 | A high finding without a repaired version counts as closed only when it is written down why nobody can reach it here. The list is in docs/runbooks/security.md. | The plan asks for no open high finding, and some have no repair anywhere. |
+| D-325 | 2026-12-28 | T102 | After each run of the browser tests, the logs of all containers and the built pages are searched for every secret of that run. | A new careless log line is found at once. |
 
 ## Library licences
 

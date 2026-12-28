@@ -242,6 +242,19 @@ async def test_lockout_and_a_new_login(house: House, owner: AsyncClient) -> None
     assert done.level is Level.NORMAL
 
 
+async def test_an_account_that_does_not_exist(house: House, owner: AsyncClient) -> None:
+    nobody = str(uuid4())
+    body = {"reason": "a test", "account_id": nobody}
+    contact = {"phone": "1", "website": "x"}
+    for reply in (
+        await owner.post("/api/v1/emergency/stop", json=body | {"level": "pause"}),
+        await owner.post("/api/v1/emergency/close", json=body | {"level": "flatten"}),
+        await owner.put(f"/api/v1/emergency/{nobody}/runbook", json=contact),
+    ):
+        assert (reply.status_code, reply.json()["message"]) == (404, "This account does not exist.")
+    assert await house.level() is Level.NORMAL  # and nobody else was touched
+
+
 async def test_a_silent_trader(house: House) -> None:
     await house.price("100")
     order = await house.orders.place(house.wish(5, "99.50"))

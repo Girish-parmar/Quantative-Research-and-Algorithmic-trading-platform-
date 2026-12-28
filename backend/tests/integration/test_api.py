@@ -305,3 +305,22 @@ async def test_the_watcher_from_outside_hears_of_every_problem_but_not_of_its_ca
     items.append(HealthItem("disk", "5% is free.", ErrorCode.DISK_LOW))
     body = error(await client.get(everything), 503, "SYSTEM_UNAVAILABLE")
     assert "5%" not in str(body)
+
+
+@pytest.mark.parametrize("where", ["body", "path", "query"])
+async def test_the_zero_character_is_refused_before_it_can_break_the_database(
+    client: AsyncClient, where: str
+) -> None:
+    if where == "body":
+        reply = await client.post("/test/order", content=b'{"quantity": "a\\u0000"}')
+    else:
+        reply = await client.get("/test/risk%00" if where == "path" else "/test/risk?name=a%00")
+    assert "zero character" in error(reply, 422, "INPUT_INVALID")["message"]
+
+
+async def test_a_text_about_the_zero_character_is_fine(client: AsyncClient) -> None:
+    """Such as the code of an own indicator with a backslash in it."""
+    body = b'{"quantity": 3, "note": "\\\\u0000"}'
+    assert json.loads(body)["note"] == "\\u0000"
+    reply = await client.post("/test/order", content=body, headers={"Content-Type": "application/json"})
+    assert reply.json() == 3

@@ -4,10 +4,15 @@ The level is the higher one of the database and the disk of the watchdog. So a l
 database was down counts from the first moment.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
 
 from quantdesk.core.clock import Clock
 from quantdesk.core.database import Database
+from quantdesk.core.errors import ErrorCode
 from quantdesk.core.ids import new_id
 from quantdesk.emergency.errors import EmergencyStateError
 from quantdesk.emergency.models import Contact, Event, Level, Standing
@@ -21,6 +26,14 @@ _DONE = {
     Level.FLATTEN: "Every position is being closed",
     Level.LOCKOUT: "The broker is being disconnected",
 }
+
+
+@contextmanager
+def _known_account() -> Iterator[None]:
+    try:
+        yield
+    except IntegrityError:
+        raise EmergencyStateError("This account does not exist.", code=ErrorCode.INPUT_NOT_FOUND) from None
 
 
 class EmergencyService:
@@ -67,13 +80,14 @@ class EmergencyService:
         if level is Level.NORMAL:
             raise EmergencyStateError("Use the way back to normal.")
         event = Event(new_id(), account_id, self._clock.now(), "app", reason, level, by)
-        async with self._database.transaction() as session:
-            repository = EmergencyRepository(session)
-            await repository.turn(account_id)
-            now = (await repository.standings()).get(account_id)
-            if now is not None and now.level >= level:
-                return now
-            await repository.add(event)
+        with _known_account():
+            async with self._database.transaction() as session:
+                repository = EmergencyRepository(session)
+                await repository.turn(account_id)
+                now = (await repository.standings()).get(account_id)
+                if now is not None and now.level >= level:
+                    return now
+                await repository.add(event)
         await self._alarm.tell("EMERGENCY", _DONE[level], reason)
         return Standing(account_id, level, reason, "app", event.at, event.id)
 
@@ -113,8 +127,9 @@ class EmergencyService:
             return await EmergencyRepository(session).contacts()
 
     async def save_contact(self, account_id: UUID, contact: Contact) -> None:
-        async with self._database.transaction() as session:
-            await EmergencyRepository(session).save_contact(account_id, contact)
+        with _known_account():
+            async with self._database.transaction() as session:
+                await EmergencyRepository(session).save_contact(account_id, contact)
 
     # ---- for the watchdog ----
 

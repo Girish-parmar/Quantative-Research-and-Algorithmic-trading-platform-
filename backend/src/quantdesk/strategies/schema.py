@@ -2,6 +2,7 @@
 
 import json
 from decimal import Decimal
+from math import isfinite
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -30,6 +31,8 @@ def _exact(value: object) -> object:
     """A number in the file is read as it is written: 0.1 is exactly one tenth."""
     if isinstance(value, bool):
         raise ValueError("a number is needed")  # noqa: TRY004 - pydantic turns only this into a message
+    if isinstance(value, float) and not isfinite(value):
+        raise ValueError("a number must have an end")
     return Decimal(str(value)) if isinstance(value, float) else value
 
 

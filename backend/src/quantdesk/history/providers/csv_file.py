@@ -22,10 +22,13 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 def read_csv(text: str, timeframe: Timeframe, time_zone: str, calendar: TradingCalendar) -> list[RawBar]:
     try:
         zone = ZoneInfo(time_zone)
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # a very long name is an OSError
         raise BadFileError("This time zone does not exist. Use a name such as America/New_York.") from None
     header = ["date" if timeframe is Timeframe.D1 else "time", *_VALUES]
-    rows = list(csv.reader(StringIO(text.removeprefix("\ufeff"))))
+    try:
+        rows = list(csv.reader(StringIO(text.removeprefix("\ufeff"))))
+    except csv.Error as error:
+        raise BadFileError(f"This is not a file with prices: {error}.") from None
     if not rows or [name.strip().lower() for name in rows[0]] != header:
         raise BadFileError(f"The first line must be: {','.join(header)}")
     if len(rows) == 1:

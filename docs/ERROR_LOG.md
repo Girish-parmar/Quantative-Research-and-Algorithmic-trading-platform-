@@ -83,3 +83,30 @@ Why tests missed it: All earlier runs happened at hours when both days are the s
 Fix: One function gives the day at the stock market, and all pages use it: tests, models, plans, downloads, events and market hours.            Test added: `research.spec.ts` "a day on the screen is the day of the stock market, not tomorrow"
 Other places checked: every place in the pages that makes a day out of the time. The server uses New York everywhere.
 Status: fixed
+
+## E-010: some texts and unknown accounts broke a request
+Found: 2026-12-28, by the new test that sends hostile text into every input      Severity: Medium
+What happened: 96 of 7,119 bad requests were answered with "Something went wrong inside the application" instead of a clear message. Nothing was changed or shown by them. Four causes: a text with the zero character; an account that does not exist in the emergency buttons and the emergency contact; a very long name of a time zone or a very long line in a price file; a size without an end (Infinity) in a strategy.
+Cause: PostgreSQL cannot store the zero character, and nobody had thought of the other three.
+Why tests missed it: Each route was tested with the mistakes that people make, not with every bad text in every field.
+Fix: The zero character is refused at the door for all routes. The other three have clear messages.            Test added: `test_hostile_input.py`, and one in `test_api.py`, `test_emergency.py`, `test_providers.py` and `test_strategies.py`
+Other places checked: every input of every route, with 7,602 requests.
+Status: fixed
+
+## E-011: an error message repeated a name that the caller made up
+Found: 2026-12-28, by the new search for planted secrets      Severity: Low
+What happened: Somebody who put a broker key in the place of a field name got it back in the message. Only this person saw it. It was not in the log.
+Cause: The message names each wrong field as it was sent.
+Why tests missed it: They put secrets only into the values.
+Fix: Only names that look like our own fields are repeated.            Test added: `test_planted_secrets.py`
+Other places checked: log, database, Redis, files and answers for 11 kinds of secrets; browser storage, built pages and the logs of all containers.
+Status: fixed
+
+## E-012: the containers held programs with known faults
+Found: 2026-12-28, by the first scan of the containers      Severity: High
+What happened: The scan named 73 high findings in the container of the app and 22 in the web server.
+Cause: The base images bring tools that the app never uses, and the newest Caddy was built with an older Go.
+Why tests missed it: This scan is a part of the security review and had not been run before.
+Fix: The tools were removed and Caddy is built with a repaired Go. 22 and 1 are left, without a repaired version. Each was looked at and cannot be used here: `docs/runbooks/security.md`.            Test added: none. The scan is in the runbook.
+Other places checked: the images of PostgreSQL and Redis, all Python and JavaScript libraries.
+Status: fixed

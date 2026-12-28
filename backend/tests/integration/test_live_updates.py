@@ -141,6 +141,19 @@ async def test_a_page_that_is_closed_is_not_an_error(
     assert not [item.getMessage() for item in caplog.records if item.levelname == "ERROR"]
 
 
+async def test_noise_from_a_page_changes_nothing(
+    container: Container, address: str, viewer: tuple[UUID, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The server only talks here. What it hears is thrown away."""
+    async with page(address, viewer[1]) as noisy, page(address, viewer[1]) as quiet:
+        for text_or_bytes in ("{" * 900, "\x00", "'; DROP TABLE users; --", b"\xff" * 900, "") * 100:
+            await noisy.send(text_or_bytes)
+        await container.users.rename(viewer[0], "New name")
+        for socket in (noisy, quiet):
+            assert (await until(socket, lambda item: bool(item["topics"])))["topics"] == ["people"]
+    assert not [item.getMessage() for item in caplog.records if item.levelname == "ERROR"]
+
+
 async def closed_with(socket: ClientConnection) -> int:
     with pytest.raises(ConnectionClosed) as ended:
         async with asyncio.timeout(5):

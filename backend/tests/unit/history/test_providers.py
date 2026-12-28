@@ -56,9 +56,16 @@ def test_the_time_zone_of_a_minute_file_is_used() -> None:
         DAILY.replace("2024-01-02", "2024-01-06"),
         DAILY + "2024-01-04,1,1\n",
         "date,open,high,low,close,volume\n",
+        DAILY + "x" * 200_000,
     ],
 )  # fmt: skip
 def test_an_unclear_file_is_refused_with_the_line(text: str) -> None:
     """6 January 2024 is a Saturday."""
     with pytest.raises(BadFileError):
         read_csv(text, Timeframe.D1, "America/New_York", CALENDAR)
+
+
+@pytest.mark.parametrize("name", ["", "Mars/Base", "../../etc/passwd", "x" * 5000, "a\0b"])
+def test_a_time_zone_that_does_not_exist_is_refused(name: str) -> None:
+    with pytest.raises(BadFileError, match="time zone"):
+        read_csv(DAILY, Timeframe.D1, name, CALENDAR)

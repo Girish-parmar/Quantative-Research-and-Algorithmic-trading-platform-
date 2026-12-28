@@ -1,10 +1,13 @@
 """Values and steps shared by the API tests."""
 
-from dataclasses import dataclass
+import socket
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
@@ -25,7 +28,7 @@ class Person:
     """Someone with a phone that shows codes, and a browser."""
 
     name: str
-    secret: str
+    secret: str = field(repr=False)  # a failed test prints its values
     browser: AsyncClient
     clock: SimulatedClock
 
@@ -54,3 +57,18 @@ async def add_share(container: Container, symbol: str = "ACME", kind: str = "sha
     item = Instrument(uuid4(), Kind(kind), symbol, "NYSE", "USD", Decimal(1), Decimal("0.01"), start)
     await container.instruments.add(item, {Source.ALPACA: symbol})
     return item.id
+
+
+def close_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No name outside this computer has an address, and no proxy leads around that."""
+    real = socket.getaddrinfo
+
+    def only_here(host: Any, *rest: Any, **more: Any) -> Any:
+        if host not in {"127.0.0.1", "localhost", None}:
+            raise socket.gaierror(f"This test may not reach {host}.")
+        return real(host, *rest, **more)
+
+    monkeypatch.setattr(socket, "getaddrinfo", only_here)
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)

@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type APIRequestContext, request } from "@playwright/test";
 import { sampleData } from "./sample";
@@ -147,6 +147,23 @@ async function stillGood(): Promise<boolean> {
   return false;
 }
 
+/** After all tests: the log of every container and the built pages are searched for each secret of this run. */
+function noSecretStaysBehind(): void {
+  const made = environment();
+  const cookies = (["owner", "trader", "viewer"] as const).flatMap((role) => (JSON.parse(readFileSync(stateOf(role), "utf8")) as { cookies: { value: string }[] }).cookies.map((item) => item.value));
+  const secrets = Object.entries({
+    "password of the database owner": made.POSTGRES_PASSWORD, "database password": made.APP_DB_PASSWORD, "master key": made.MASTER_KEY,
+    "password of a person": PASSWORD, "secret of a phone": ownerSecret(), ...Object.fromEntries(cookies.map((value, i) => [`login ${String(i + 1)}`, value])),
+  });
+  const built = join(HERE, "../../../dist");
+  const files = readdirSync(built, { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => join(file.parentPath, file.name));
+  const places = { "the logs": compose(["logs", "--no-color"]), "the built pages": files.map((file) => readFileSync(file, "latin1")).join("\n") };
+  if (!places["the logs"].includes("http.request") || !places["the built pages"].includes("Sign in")) throw new Error("The search for secrets has nothing to search in.");
+  if (files.some((file) => file.endsWith(".map"))) throw new Error("The built pages contain the source code.");
+  const found = Object.entries(places).flatMap(([place, text]) => secrets.filter(([, secret]) => secret === undefined || secret === "" || text.includes(secret)).map(([name]) => `${name} in ${place}`));
+  if (found.length) throw new Error(`Secrets stay behind: ${found.join(", ")}`);
+}
+
 export default async function start(): Promise<() => void> {
   const keep = Boolean(process.env.E2E_KEEP);
   if (!(keep && (await stillGood()))) {
@@ -156,6 +173,10 @@ export default async function start(): Promise<() => void> {
     await people();
   }
   return () => {
-    if (!keep) compose(["down", "--volumes"]);
+    try {
+      noSecretStaysBehind();
+    } finally {
+      if (!keep) compose(["down", "--volumes"]);
+    }
   };
 }

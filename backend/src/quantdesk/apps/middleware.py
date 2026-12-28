@@ -7,6 +7,7 @@ refusal is recorded too.
 
 import logging
 import math
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -34,7 +35,10 @@ from quantdesk.core.ids import new_trace_id
 from quantdesk.core.logging import current_trace_id, log_event, trace_context
 
 _LOGGER = logging.getLogger(__name__)
+_FIELD = re.compile(r"[a-z_]{1,40}|\d{1,6}|Idempotency-Key")
+"""How this program names its own fields, and a place in a list."""
 _READ_ONLY = {"GET", "HEAD", "OPTIONS"}
+_ZERO = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")  # as JSON writes it, but not the text of a backslash
 _MINUTE = timedelta(minutes=1)
 _MAX_CALLERS = 10_000
 _ANSWERED = {"http", "websocket"}
@@ -101,10 +105,18 @@ async def _http_error(_: Request, error: Exception) -> Response:
     return error_response(InputError("This request is not allowed here."), status)
 
 
+def _field(name: str) -> str:
+    return name if _FIELD.fullmatch(name) else "?"
+
+
 async def _validation_error(_: Request, error: Exception) -> Response:
-    """Name each wrong field. The value is left out, because it may be a secret."""
+    """Name each wrong field. The value is left out, because it may be a secret.
+
+    So is a name that the caller made up. It may be a key that was pasted into the wrong place.
+    """
     problems = error.errors() if isinstance(error, RequestValidationError) else []
-    names = sorted({".".join(str(part) for part in item["loc"][1:]) or "request" for item in problems})
+    places = [[_field(str(part)) for part in item["loc"][1:]] for item in problems]
+    names = sorted({".".join(place) or "request" for place in places})
     return error_response(
         InputError(
             f"These fields are missing or wrong: {', '.join(names)}.", action="Correct them and try again."
@@ -216,7 +228,10 @@ class ErrorMiddleware:
 
 
 class SizeLimitMiddleware:
-    """Reads the whole body first and stops at the limit, whatever size the caller claims."""
+    """Reads the whole body first and stops at the limit, whatever size the caller claims.
+
+    It also refuses the zero character: PostgreSQL cannot store it, and nobody types it.
+    """
 
     def __init__(self, app: ASGIApp, max_bytes: int) -> None:
         self._app = app
@@ -232,6 +247,8 @@ class SizeLimitMiddleware:
         body = await self._read(receive)
         if body is None:
             return
+        if "\0" in scope["path"] or b"%00" in scope["query_string"] or _ZERO.search(body):
+            raise InputError("A text may not contain the zero character.")
         delivered = False
 
         async def replay() -> Message:

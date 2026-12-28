@@ -8,7 +8,20 @@ COPY public ./public
 COPY src ./src
 RUN npm run build
 
+# The newest Caddy, made again with repaired versions of Go and of two libraries. When a newer Caddy brings them,
+# this part can go.
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS server
+WORKDIR /server
+RUN printf '%s\n' 'package main' 'import caddycmd "github.com/caddyserver/caddy/v2/cmd"' \
+        'import _ "github.com/caddyserver/caddy/v2/modules/standard"' 'func main() { caddycmd.Main() }' > main.go \
+    && go mod init server \
+    && go get github.com/caddyserver/caddy/v2@v2.11.9 golang.org/x/net@v0.65.0 github.com/klauspost/compress@v1.21.0 \
+    && go mod tidy \
+    && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o caddy .
+
 FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+RUN apk upgrade --no-cache
+COPY --from=server /server/caddy /usr/bin/caddy
 COPY --from=build /app/dist /srv
 # Docker Compose adds infra/Caddyfile. The certificates of a server are kept in the volume behind /data.
 RUN install -d -o 10001 -g 10001 -m 700 /data/caddy
