@@ -110,3 +110,19 @@ Why tests missed it: This scan is a part of the security review and had not been
 Fix: The tools were removed and Caddy is built with a repaired Go. 22 and 1 are left, without a repaired version. Each was looked at and cannot be used here: `docs/runbooks/security.md`.            Test added: none. The scan is in the runbook.
 Other places checked: the images of PostgreSQL and Redis, all Python and JavaScript libraries.
 Status: fixed
+
+## E-013: an option assignment is not found automatically
+Found: 2026-12-28, by the drill-test design for F11      Severity: Medium
+What happened: The comparison between the app and the broker shows a position difference after an overnight assignment, but it does not record the assignment automatically.
+Cause: `settle_option` and `record_split` in the portfolio service have no caller from the reconciliation path. They must be called through the app or by a future automatic detection.
+Why tests missed it: The ledger functions are correct (tests pass), but the path from "broker shows new shares" to "ledger records assignment" is not wired.
+Fix: Documented in `docs/runbooks/drills.md` (F11). The difference pauses entries, so no wrong trade can follow. The person records a correction through the app. A future version should detect assignments from the broker's position events (UNVERIFIED for Alpaca, not documented for Interactive Brokers).
+Other places checked: `record_split` has the same gap.
+Status: open (design gap, not a code bug)
+
+## E-014: a stock split is not found automatically
+Found: 2026-12-28, by the drill-test design for F14      Severity: Medium
+What happened: After a split, the comparison shows two differences (old instrument gone, new instrument appeared). Entries pause.
+Cause: Same as E-013: the split function exists but is not called from reconciliation.
+Fix: Documented in `docs/runbooks/drills.md` (F14). The person records the split through the app. UNVERIFIED: Alpaca prices may not be split-adjusted.
+Status: open (design gap)
