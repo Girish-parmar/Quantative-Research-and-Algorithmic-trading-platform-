@@ -8,7 +8,7 @@ from uuid import UUID
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
 from quantdesk.access.crypto import SecretBox, matching_step, new_code_secret, new_token, token_hash
@@ -281,6 +281,26 @@ class SecretStore:
         secret = self._box.decrypt(row.secret, label)
         register_secret(secret)
         return secret
+
+    async def unreadable(self) -> list[str]:
+        """After a move to another computer: does the master key still fit?"""
+        async with self._database.transaction() as session:
+            secrets = list(await session.scalars(select(StoredSecretRow).order_by(StoredSecretRow.label)))
+            people = list(await session.scalars(select(UserRow).order_by(UserRow.name)))
+        items = [(f"The stored secret {row.label}", row.secret, row.label) for row in secrets]
+        items += [
+            (f"The phone code of {row.name}", row.code_secret, _code_purpose(row.id))
+            for row in people
+            if row.code_secret is not None
+        ]
+        return [name for name, secret, purpose in items if not self._opens(secret, purpose)]
+
+    def _opens(self, secret: bytes, purpose: str) -> bool:
+        try:
+            self._box.decrypt(secret, purpose)
+        except SecretUnreadableError:
+            return False
+        return True
 
     async def delete(self, label: str) -> None:
         async with self._database.transaction() as session:

@@ -5,10 +5,11 @@ import binascii
 import tomllib
 from collections.abc import Mapping
 from decimal import Decimal
+from ipaddress import ip_network
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
 from quantdesk.core.domain import Mode
 from quantdesk.core.errors import ErrorCode, SystemProblem
@@ -57,9 +58,19 @@ class DatabaseSettings(_Section):
     """Only the migration and backup processes receive this. The API never does."""
 
 
+def _empty_means_none(value: SecretStr | None) -> SecretStr | None:
+    """Docker Compose passes a value that was not set as empty text."""
+    return value if value and value.get_secret_value() else None
+
+
+_OptionalSecret = Annotated[SecretStr | None, AfterValidator(_empty_means_none)]
+
+
 class RedisSettings(_Section):
     host: str
     port: int = Field(ge=1, le=65535)
+    password: _OptionalSecret = None
+    """Not needed on your own computer, where nobody else reaches it."""
 
 
 class ApiSettings(_Section):
@@ -68,6 +79,15 @@ class ApiSettings(_Section):
     max_request_bytes: int = Field(gt=0)
     requests_per_minute: int = Field(gt=0)
     allowed_origins: tuple[str, ...]
+    web_server: str = ""
+    """The private network of our own web server. Only from there the address of the caller is believed."""
+
+    @field_validator("web_server")
+    @classmethod
+    def _is_private(cls, value: str) -> str:
+        if value and not ip_network(value).is_private:
+            raise ValueError("must be a private network, such as 172.30.90.0/28")
+        return value
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
@@ -104,20 +124,16 @@ class NotificationSettings(_Section):
     email_port: int = Field(ge=1, le=65535)
     email_user: str
     email_from: str
-    email_password: SecretStr | None = None
-    telegram_token: SecretStr | None = None
-
-    @field_validator("email_password", "telegram_token")
-    @classmethod
-    def _empty_means_none(cls, value: SecretStr | None) -> SecretStr | None:
-        """Docker Compose passes a value that was not set as empty text."""
-        return value if value and value.get_secret_value() else None
+    email_password: _OptionalSecret = None
+    telegram_token: _OptionalSecret = None
 
 
 class OperationsSettings(_Section):
     backup_directory: Path
     backups_kept: int = Field(ge=1)
     min_free_disk: float = Field(gt=0, lt=1)
+    time_server: str = ""
+    """The clock is also compared with this one outside. Empty means that nothing outside is asked."""
 
 
 class HistorySettings(_Section):

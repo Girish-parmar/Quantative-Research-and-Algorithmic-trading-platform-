@@ -1,7 +1,10 @@
+import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -230,6 +233,73 @@ async def test_each_problem_is_noticed(
     with monkeypatch.context() as patch:
         patch.setattr(container.redis, "ping", refuse)
         assert (await problems(checks(container)))["redis"] == "PROCESS_STOPPED"
+
+
+class TimeServer(asyncio.DatagramProtocol):
+    """Answers as RFC 4330 says, with a clock that is wrong by `off` seconds."""
+
+    def __init__(self, off: float, change: Callable[[bytearray], object] = lambda _: None) -> None:
+        self.off, self.change = off, change
+        self.lose = self.asked = 0
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        self.transport = cast(asyncio.DatagramTransport, transport)
+
+    def datagram_received(self, data: bytes, address: tuple[str | Any, int]) -> None:
+        self.asked += 1
+        if self.asked <= self.lose:
+            return
+        now = int((time.time() + self.off + 2_208_988_800) * 2**32)
+        reply = bytearray(48)
+        reply[0], reply[1] = 0x24, 2
+        reply[24:32] = data[40:48]
+        reply[32:40] = reply[40:48] = now.to_bytes(8)
+        self.change(reply)
+        self.transport.sendto(bytes(reply), address)
+
+
+@pytest.mark.parametrize(
+    ("off", "change", "code"),
+    [
+        (0.0, lambda _: None, None),
+        (5.0, lambda _: None, "CLOCK_DRIFT"),
+        (-5.0, lambda _: None, "CLOCK_DRIFT"),
+        (0.0, lambda reply: reply.__setitem__(1, 0), "SYSTEM_UNAVAILABLE"),  # "do not ask me"
+        (0.0, lambda reply: reply.__setitem__(30, reply[30] ^ 1), "SYSTEM_UNAVAILABLE"),  # not our question
+        (0.0, lambda reply: reply.__setitem__(0, 0xE4), "SYSTEM_UNAVAILABLE"),  # it is lost itself
+    ],
+)  # fmt: skip
+async def test_the_clock_is_compared_with_one_outside(
+    container: Container, owner: UUID, off: float, change: Callable[[bytearray], object], code: str | None
+) -> None:
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        lambda: TimeServer(off, change), local_addr=("127.0.0.1", 0)
+    )
+    place = "{}:{}".format(*transport.get_extra_info("sockname"))
+    settings = container.settings.operations.model_copy(update={"time_server": place})
+    health = HealthChecks(
+        container.database, container.redis, RedisBus(container.redis), SystemClock(), settings
+    )
+    (item,) = [item for item in await health.run() if item.name == "clock"]
+    transport.close()
+    assert (item.code, "outside" in item.detail) == (code, code != "SYSTEM_UNAVAILABLE"), item
+
+
+async def test_one_lost_question_about_the_time_is_no_alarm(container: Container, owner: UUID) -> None:
+    server = TimeServer(0.0)
+    server.lose = 1
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        lambda: server, local_addr=("127.0.0.1", 0)
+    )
+    place = "{}:{}".format(*transport.get_extra_info("sockname"))
+    settings = container.settings.operations.model_copy(update={"time_server": place})
+    health = HealthChecks(
+        container.database, container.redis, RedisBus(container.redis), SystemClock(), settings
+    )
+    for _ in range(3):  # the server is asked once, not at every look
+        assert "clock" not in [item.name for item in await health.run() if not item.ok]
+    transport.close()
+    assert server.asked == 2
 
 
 async def test_a_waiting_event_is_noticed(container: Container, owner: UUID) -> None:

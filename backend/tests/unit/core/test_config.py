@@ -132,3 +132,20 @@ def test_the_limits_come_only_from_the_owners_file(tmp_path: Path) -> None:
     path.with_name("risk_limits.toml").unlink()
     with pytest.raises(ConfigError, match="not found"):
         load_settings(path, ENV)
+
+
+def test_a_password_for_redis_and_the_address_of_the_web_server_are_for_the_cloud() -> None:
+    here = settings_from_environment(ENV | {"QUANTDESK__REDIS__PASSWORD": ""})
+    assert (here.redis.password, here.api.web_server, here.operations.time_server) == (None, "", "")
+    names = {"REDIS__PASSWORD": "a word", "API__WEB_SERVER": "172.30.90.0/28"}
+    cloud = settings_from_environment(ENV | {f"QUANTDESK__{name}": value for name, value in names.items()})
+    assert cloud.redis.password is not None
+    assert cloud.redis.password.get_secret_value() == "a word"
+    assert cloud.api.web_server == "172.30.90.0/28"
+
+
+@pytest.mark.parametrize("wide", ["*", "0.0.0.0/0", "::/0", "web", "8.8.8.0/24"])
+def test_only_a_private_web_server_is_believed(wide: str) -> None:
+    """Otherwise anybody could write a made-up address into a request."""
+    with pytest.raises(ConfigError):
+        settings_from_environment(ENV | {"QUANTDESK__API__WEB_SERVER": wide})

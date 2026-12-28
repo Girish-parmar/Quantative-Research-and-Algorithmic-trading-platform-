@@ -18,6 +18,7 @@ from quantdesk.core.domain import Permission, requires
 P = Permission
 EXPECTED = {
     "GET /api/v1/health": P.PUBLIC,
+    "GET /api/v1/health/everything": P.PUBLIC,
     "WEBSOCKET /api/v1/updates": P.VIEW,
     "POST /api/v1/auth/login": P.PUBLIC,
     "POST /api/v1/auth/invitation/start": P.PUBLIC,

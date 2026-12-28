@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import logging
@@ -6,18 +7,21 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+import uvicorn
+from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient, Response
 from integration_helpers import LIMIT, ORIGIN
 from pydantic import BaseModel
 
-from quantdesk.apps.api import create_app
+from quantdesk.apps.api import create_app, server_options
+from quantdesk.apps.middleware import caller_of
 from quantdesk.apps.wiring import Container, build_container
 from quantdesk.core.clock import SimulatedClock
 from quantdesk.core.config import Settings
 from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import BrokerError, ErrorCode, RiskError
 from quantdesk.core.logging import configure_logging
+from quantdesk.operations.models import PROCESSES, HealthItem
 
 SECRET = "planted-secret"  # noqa: S105
 HEALTH = "/api/v1/health"
@@ -232,3 +236,72 @@ async def test_the_database_password_never_reaches_the_log(
     logging.getLogger("some.library").error("cannot connect with %s", password)
     assert password not in output.getvalue()
     assert "[removed]" in output.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("web_server", "seen"), [("", "127.0.0.1"), ("10.9.0.0/28", "127.0.0.1"), ("127.0.0.0/28", "203.0.113.7")]
+)
+async def test_the_real_address_comes_only_from_our_own_web_server(
+    settings: Settings, web_server: str, seen: str
+) -> None:
+    api = settings.api.model_copy(update={"web_server": web_server, "port": 0})
+    app = FastAPI()
+
+    @app.get("/")
+    async def who(request: Request) -> str:
+        return caller_of(request.scope)
+
+    server = uvicorn.Server(uvicorn.Config(app, **server_options(api)))
+    running = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    port = server.servers[0].sockets[0].getsockname()[1]
+    async with AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
+        reply = await client.get("/", headers={"X-Forwarded-For": "203.0.113.7"})
+    server.should_exit = True
+    await running
+    assert reply.json() == seen
+
+
+def test_one_computer_with_many_new_addresses_is_one_caller() -> None:
+    """With IPv6 one line has 2 to the power of 64 addresses."""
+    one, two, other = "2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1"
+    found = [
+        caller_of({"client": (address, 1)}) for address in (one, two, other, "192.0.2.4", "::ffff:192.0.2.4")
+    ]
+    assert found == ["2001:db8:1:2::/64", "2001:db8:1:2::/64", "2001:db8:1:3::/64", "192.0.2.4", "192.0.2.4"]
+
+
+async def test_the_watcher_from_outside_hears_of_every_problem_but_not_of_its_cause(
+    container: Container, client: AsyncClient, clock: SimulatedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [HealthItem("disk", "Half is free.")]
+
+    looks = 0
+
+    async def look() -> list[HealthItem]:
+        nonlocal looks
+        looks += 1
+        return items
+
+    monkeypatch.setattr(container.operations.health, "run", look)
+
+    async def beat() -> None:
+        for name in PROCESSES:
+            await container.operations.beat(name)
+
+    everything = "/api/v1/health/everything"
+    await beat()
+    assert (await client.get(everything)).json() == {"status": "ok"}
+    assert (await client.get(everything)).status_code == 200
+    assert looks == 1  # a stranger cannot make us work
+    clock.advance(timedelta(seconds=31))
+    body = error(await client.get(everything), 503, "SYSTEM_UNAVAILABLE")
+    assert body["message"] == "not ok"
+    clock.advance(timedelta(seconds=16))
+    await beat()
+    assert (await client.get(everything)).status_code == 200
+    clock.advance(timedelta(seconds=16))
+    items.append(HealthItem("disk", "5% is free.", ErrorCode.DISK_LOW))
+    body = error(await client.get(everything), 503, "SYSTEM_UNAVAILABLE")
+    assert "5%" not in str(body)

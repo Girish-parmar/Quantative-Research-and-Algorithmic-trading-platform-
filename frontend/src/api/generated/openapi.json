@@ -38,6 +38,39 @@
     }
    }
   },
+  "/api/v1/health/everything": {
+   "get": {
+    "summary": "Everything",
+    "description": "For a watcher outside, which can still tell you when this whole computer stops.",
+    "operationId": "everything_api_v1_health_everything_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": {
+          "type": "string"
+         },
+         "type": "object",
+         "title": "Response Everything Api V1 Health Everything Get"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "It failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FailedRequest"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/v1/auth/login": {
    "post": {
     "tags": [

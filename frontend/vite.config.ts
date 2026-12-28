@@ -2,10 +2,10 @@ import react from "@vitejs/plugin-react";
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
-/** The API. In the containers Caddy does the same, see infra/Dockerfile.frontend. */
+/** The API. In the containers Caddy does the same, see infra/Caddyfile. */
 const proxy = { "/api": { target: process.env.API_ADDRESS ?? "http://127.0.0.1:8000", ws: true } };
 
-/** The browser runs only our own files and talks only to our own address. Keep equal to Dockerfile.frontend. */
+/** The browser runs only our own files and talks only to our own address. Keep equal to infra/Caddyfile. */
 const headers = {
   "Content-Security-Policy":
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",

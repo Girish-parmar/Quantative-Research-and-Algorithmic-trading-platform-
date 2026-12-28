@@ -316,6 +316,15 @@ Newest decisions are at the bottom of each table. `UNVERIFIED` means nobody has 
 | D-308 | 2026-12-27 | T100 | In the release tests, WebKit uses HTTPS with a made-up certificate. Safari does not keep the login over plain HTTP, also not on your own computer. On your computer use Chrome, Edge or Firefox; the cloud version with HTTPS works with Safari. | Weakening the cookie of the login would be the wrong way. |
 | D-309 | 2026-12-27 | T100 | "A normal connection" in the speed test is 10 Mbit/s with 40 ms delay and an empty cache. "Not freezing" means that the page never stops drawing for longer than half a second. | The test plan gives no numbers. |
 | D-310 | 2026-12-27 | T100 | The code that runs inside the closed process for own indicators is not seen when branches are counted (32 of 122 branches of `indicators`). It has its own tests with known answers and attacks. | That process may not write any file, also not the count. |
+| D-311 | 2026-12-28 | T101 | One `infra/Caddyfile` serves your own computer and the cloud. In the cloud, `SITE_ADDRESS` turns on HTTPS with a certificate that renews itself, and HTTP moves to HTTPS (https://caddyserver.com/docs/automatic-https, read 2026-12-27). | Two sets of rules would drift apart. Closes D-263. |
+| D-312 | 2026-12-28 | T101 | `infra/docker-compose.prod.yml` changes the version for your own computer: only the web server is open to the network, the stores cannot reach the internet, Redis has a password, and every program runs without extra rights and cannot change its own files. | The cloud is reachable by everybody. Closes D-010. |
+| D-313 | 2026-12-28 | T101 | The address of a caller is believed only when it comes from our own web server, whose private network is named in `api.web_server`. Caddy drops what a caller claims (https://caddyserver.com/docs/caddyfile/directives/reverse_proxy, read 2026-12-27). With IPv6, the first half of an address counts as one caller. | Otherwise all people share one request limit, or somebody writes a made-up address. Closes U-007. |
+| D-314 | 2026-12-28 | T101 | The clock is compared with `time.cloudflare.com` on a server (https://developers.cloudflare.com/time-services/ntp/usage/, free for everybody, read 2026-12-27), at most once a minute, with up to three tries *(my choice)*. At home the setting is empty and nothing outside is asked. | The database shares the clock of the same computer, so it cannot show a mistake. Closes U-009. |
+| D-315 | 2026-12-28 | T101 | `GET /api/v1/health/everything` is public and says only ok or not ok. It looks at most every 15 seconds *(my choice)*. A monitor somewhere else opens it. | If the whole computer stops, nothing on it can send an alert. Closes U-010; the owner must choose the monitor. |
+| D-316 | 2026-12-28 | T101 | `infra/backup.sh` saves one encrypted copy (gpg, AES-256) of the database, the price files, the simulated accounts and the emergency state, reads it again, and puts it into a second place. `MASTER_KEY` and the password of the copy are never inside. | Closes U-011 and U-015. |
+| D-317 | 2026-12-28 | T101 | A copy is restored only into an empty app. It is read completely and compared before anything changes. After that the ledger, the broker and all stored secrets are checked, and nothing is started by itself. | The old computer may still trade the same account. Two of them must never do that. |
+| D-318 | 2026-12-28 | T101 | The logs of each service are cut at 5 files of 20 MB *(my choice)*. The records in the database are never cut. | A full disk must not come from the logs. |
+| D-319 | 2026-12-28 | T101 | Our own program is kept apart from the libraries inside the image. A new version adds about 3 MB to the disk, not 1.9 GB. | Updates and tests filled the disk. |
 
 ## Library licences
 
@@ -355,15 +364,15 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-003 | UNVERIFIED: the owner's bank and broker allow options and futures. Both stay blocked in `risk_limits.toml`. | T060 |
 | U-004 | UNVERIFIED: the meanings of "FRV" and "RPG", and the modified PCR formula. | T041, T043, T044 |
 | U-005 | UNVERIFIED: our client order ID (35 characters) fits each broker's length limit. | T064, T065 |
-| U-007 | Open: the rate limit sees only the direct caller. Behind the cloud web server it needs the real address. | T101 |
+| U-007 | Closed (T101, D-313): the rate limit sees only the direct caller. Behind the cloud web server it needs the real address. | T101 |
 | U-008 | UNVERIFIED: a real Telegram message and a real email. Tests use stand-ins, because both need the owner's keys. | before paper trading (T104) |
-| U-009 | Open: the clock is compared only with the database, which shares the clock of the same computer. An outside time source is needed. | T101 |
-| U-010 | Open: if the whole computer stops, nothing on it can send an alert. An outside monitor is needed. The web page server is not watched either. | T101 |
-| U-011 | Open: backups are on the same computer as the database. Copy them elsewhere, and keep `MASTER_KEY` apart from them. | T101 |
+| U-009 | Closed (T101, D-314): the clock is compared only with the database, which shares the clock of the same computer. An outside time source is needed. | T101 |
+| U-010 | Closed (T101, D-315; the owner still has to choose the monitor): if the whole computer stops, nothing on it can send an alert. An outside monitor is needed. The web page server is not watched either. | T101 |
+| U-011 | Closed (T101, D-316): backups are on the same computer as the database. Copy them elsewhere, and keep `MASTER_KEY` apart from them. | T101 |
 | U-012 | UNVERIFIED: Safari accepts the secure login cookie on `http://127.0.0.1`. | T090 |
 | U-013 | Open: the exchange's public list of halts can be read by our code, but nothing downloads it yet. The owner must accept the exchange's terms of use first. Until then a halt is entered by hand or comes from the broker (T064). | T064 |
 | U-014 | UNVERIFIED: trading hours and holidays of futures. The exchange's website refuses automatic reading. Until they are checked, futures prices are refused. | T065 |
-| U-015 | Open: the daily backup holds the database, not the price files. Downloads can be repeated, but your own files should be kept elsewhere too. | T101 |
+| U-015 | Closed (T101, D-316): the daily backup holds the database, not the price files. Downloads can be repeated, but your own files should be kept elsewhere too. | T101 |
 | U-016 | UNVERIFIED: the broker replies in the tests are written in the documented format, not recorded from a real account, because that needs the owner's keys. | T064, T065 |
 | U-017 | UNVERIFIED: whether Interactive Brokers counts share volume in single shares or in hundreds. Do not use its volume before this is checked. | T065 |
 | U-018 | UNVERIFIED: Interactive Brokers' exchange fees for options and futures, and its options regulatory fee per exchange. Real costs are higher than shown. | T065, first paper fills |
@@ -377,10 +386,11 @@ Read from each installed package's own metadata on 2026-12-26.
 | U-026 | UNVERIFIED: that every paper account number begins with DU. If yours does not, it is refused, and you should tell me. | first paper orders with Interactive Brokers |
 | U-027 | UNVERIFIED: that a combined option order with a price below zero means that we receive money, and that it is only filled as a whole. | first combined paper order |
 | U-028 | UNVERIFIED: how long an order ID may be (40 characters used), how many days the list of ended orders goes back, and whether sizes in live quotes are lots. | first paper orders with Interactive Brokers |
-| U-029 | Open: Interactive Brokers shows trades only since midnight. If the app is off for more than a day after a trade, that trade must be added by hand. The comparison shows the difference and blocks new entries. | T101 |
+| U-029 | Accepted, and explained in docs/runbooks/backup.md: Interactive Brokers shows trades only since midnight. If the app is off for more than a day after a trade, that trade must be added by hand. The comparison shows the difference and blocks new entries. | T101 |
 | U-030 | Open: dividends are left out of backtests with raw or split-adjusted prices, because their amounts are not saved. Prices that are adjusted for everything contain them. | when dividend amounts are available |
 | U-031 | Open: comparing time, price and quantity of each trade between backtest and paper has no screen or report yet. | 60 days of paper trading (T104) |
 | U-032 | The spread of 0.05% that agents learn with is a guess. | Before a result of an agent is believed. Real quotes of the paper account can show it. |
 | U-033 | The settings of the models, the limits for late answers and the rule for drift were tried only on made-up prices. | When real prices are loaded. |
 | U-034 | Open: prices downloaded from Alpaca are not adjusted for splits, but models and portfolio plans need adjusted ones. They work with made-up prices, with Interactive Brokers and with adjusted files. | Before models are used with Alpaca prices. |
 | U-035 | Open: new daily prices from Alpaca or Interactive Brokers are only fetched when a download is asked. Made-up prices are added every day by themselves. | Before a daily strategy runs on real prices. |
+| U-036 | UNVERIFIED: a real server with a real domain and a public certificate. The whole version was tested on this computer with a certificate of its own and a made-up domain. | the owner needs a server and a domain |

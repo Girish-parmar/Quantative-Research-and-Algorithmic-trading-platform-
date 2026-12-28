@@ -173,6 +173,7 @@ def _connect_redis(settings: RedisSettings) -> Redis:
     return Redis(
         host=settings.host,
         port=settings.port,
+        password=settings.password.get_secret_value() if settings.password else None,
         decode_responses=True,
         socket_timeout=_REDIS_SECONDS,
         socket_connect_timeout=_REDIS_SECONDS,

@@ -7,7 +7,7 @@ import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -25,7 +25,7 @@ from quantdesk.apps.scheduler import Job, common_jobs, run_jobs
 from quantdesk.apps.wiring import Container, build_container
 from quantdesk.backtest.api import backtests_router
 from quantdesk.brokers.api import brokers_router
-from quantdesk.core.config import settings_from_environment
+from quantdesk.core.config import ApiSettings, settings_from_environment
 from quantdesk.core.database import Database
 from quantdesk.core.domain import Permission, requires
 from quantdesk.core.errors import ErrorCode, SystemProblem
@@ -55,6 +55,7 @@ from quantdesk.validation.api import validations_router
 from quantdesk.volatility.api import volatility_router
 
 _HEALTH_SECONDS = 2
+_LOOK_AGAIN = timedelta(seconds=15)
 BEAT = 5.0
 """An open page hears something at least this often (seconds, my choice)."""
 _WAITING = 100
@@ -117,9 +118,13 @@ async def _check_stores(container: Container) -> None:
             await container.database.check()
             await cast(Awaitable[Any], container.redis.ping())
     except (SQLAlchemyError, RedisError, OSError) as error:
-        raise SystemProblem(
-            "not ok", action="Look at the system health page or the log.", code=ErrorCode.SYSTEM_UNAVAILABLE
-        ) from error
+        raise _not_ok() from error
+
+
+def _not_ok() -> SystemProblem:
+    return SystemProblem(
+        "not ok", action="Look at the system health page or the log.", code=ErrorCode.SYSTEM_UNAVAILABLE
+    )
 
 
 def _connected(container: Container) -> Callable[[], Awaitable[list[UUID]]]:
@@ -155,6 +160,21 @@ def create_app(container: Container) -> FastAPI:
     async def health() -> dict[str, str]:
         """Public, so it says nothing about the cause."""
         await _check_stores(container)
+        return {"status": "ok"}
+
+    looked: tuple[datetime, bool] | None = None
+
+    @app.get("/api/v1/health/everything")
+    @requires(Permission.PUBLIC)
+    async def everything() -> dict[str, str]:
+        """For a watcher outside, which can still tell you when this whole computer stops."""
+        nonlocal looked
+        now = container.clock.now()
+        if looked is None or not timedelta(0) <= now - looked[0] < _LOOK_AGAIN:
+            await _check_stores(container)
+            looked = now, (await container.operations.report()).ok
+        if not looked[1]:
+            raise _not_ok()
         return {"status": "ok"}
 
     @app.websocket("/api/v1/updates")
@@ -231,6 +251,19 @@ async def _run_and_close(container: Container, command: str, name: str) -> None:
         await container.close()
 
 
+def server_options(settings: ApiSettings) -> dict[str, Any]:
+    return {
+        "host": settings.host,
+        "port": settings.port,
+        "proxy_headers": bool(settings.web_server),
+        "forwarded_allow_ips": settings.web_server,
+        "log_config": None,
+        "access_log": False,
+        "server_header": False,
+        "ws_max_size": 1024,  # pages only listen
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m quantdesk.apps.api", description=__doc__)
     commands = parser.add_subparsers(dest="command")
@@ -248,15 +281,7 @@ def main() -> None:
         asyncio.run(_run_and_close(container, arguments.command, arguments.name))
         return
     logging.getLogger().addHandler(container.operations.collector)
-    uvicorn.run(
-        create_app(container),
-        host=settings.api.host,
-        port=settings.api.port,
-        log_config=None,
-        access_log=False,
-        server_header=False,
-        ws_max_size=1024,  # pages only listen
-    )
+    uvicorn.run(create_app(container), **server_options(settings.api))
 
 
 if __name__ == "__main__":

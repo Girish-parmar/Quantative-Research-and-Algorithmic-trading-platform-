@@ -10,6 +10,7 @@ import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from ipaddress import IPv4Address, ip_address, ip_network
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -294,8 +295,18 @@ class LoginMiddleware:
         await self._app(scope, receive, send)
 
 
-def _caller(scope: Scope) -> str:
-    return scope["client"][0] if scope.get("client") else "unknown"
+def caller_of(scope: Scope) -> str:
+    """One line with IPv6 has very many addresses, so there the first half counts."""
+    if not scope.get("client"):
+        return "unknown"
+    text = str(scope["client"][0])
+    try:
+        address = ip_address(text)
+    except ValueError:
+        return text
+    if isinstance(address, IPv4Address):
+        return text
+    return str(address.ipv4_mapped or ip_network((address, 64), strict=False))
 
 
 @dataclass(slots=True)
@@ -329,7 +340,7 @@ class RateLimitMiddleware:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in _ANSWERED and self._counts(scope) and not _is_emergency(scope):
-            self._count(_caller(scope))
+            self._count(caller_of(scope))
         await self._app(scope, receive, send)
 
     def _counts(self, scope: Scope) -> bool:
@@ -414,7 +425,7 @@ class AuditMiddleware:
             f"{scope['method']} {scope['path']}",
             outcome,
             user_id=principal.user_id if principal else None,
-            address=_caller(scope),
+            address=caller_of(scope),
         )
 
 

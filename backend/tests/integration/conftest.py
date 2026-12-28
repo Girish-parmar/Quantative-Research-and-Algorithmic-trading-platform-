@@ -110,8 +110,9 @@ async def database(database_settings: DatabaseSettings, alembic_config: Config) 
     store = Database(database_settings)
     yield store
     await store.close()
+    owner.dispose()  # a test may have put another database in its place
     with owner.begin() as connection:
-        connection.execute(text("drop table effects"))
+        connection.execute(text("drop table if exists effects"))
     owner.dispose()
 
 

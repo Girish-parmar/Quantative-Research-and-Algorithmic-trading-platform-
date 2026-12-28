@@ -3,6 +3,11 @@
 # Every port is open to this computer only, never to the network.
 name: quantdesk
 
+# The log of each service: old lines go, so that a full disk never comes from here.
+x-logs: &logs
+  driver: json-file
+  options: {max-size: "20m", max-file: "5"}
+
 x-this-computer: &this-computer
   - "host.docker.internal:host-gateway"
 
@@ -41,6 +46,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    logging: *logs
     restart: unless-stopped
 
   redis:
@@ -53,6 +59,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    logging: *logs
     restart: unless-stopped
 
   # Brings the database to the newest version, then stops.
@@ -68,6 +75,7 @@ services:
     volumes: ["../config:/config:ro"]
     depends_on:
       postgres: {condition: service_healthy}
+    logging: *logs
 
   api:
     build: *backend-build
@@ -86,6 +94,7 @@ services:
       retries: 5
       start_period: 20s
       start_interval: 1s
+    logging: *logs
     restart: unless-stopped
 
   # Background work: heartbeats, alerts, health checks, clean-up and a daily backup.
@@ -99,6 +108,7 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+    logging: *logs
     restart: unless-stopped
 
   # Live prices and bars. Until a broker is connected, it only reports that it is running.
@@ -111,6 +121,7 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
+    logging: *logs
     restart: unless-stopped
 
   # Trading, for paper accounts only. It starts one process for each connected broker account.
@@ -124,6 +135,7 @@ services:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
     stop_grace_period: 20s
+    logging: *logs
     restart: unless-stopped
 
   # Backtests, one after the other. It never sends an order to a broker.
@@ -136,6 +148,7 @@ services:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
     stop_grace_period: 20s
+    logging: *logs
     restart: unless-stopped
 
   # Stops trading when something is wrong. It waits for nothing, because it must also start when the
@@ -146,6 +159,7 @@ services:
     environment: *backend-environment
     extra_hosts: *this-computer
     volumes: ["../config:/config:ro", "history:/history:ro", "brokers:/brokers", "emergency:/emergency"]
+    logging: *logs
     restart: unless-stopped
 
   frontend:
@@ -153,12 +167,26 @@ services:
       context: ../frontend
       dockerfile: ../infra/Dockerfile.frontend
     ports: ["127.0.0.1:8080:8080"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
       interval: 5s
       timeout: 3s
       retries: 10
+    logging: *logs
     restart: unless-stopped
+
+  # Never runs by itself. infra/backup.sh starts it to save, check or restore an encrypted copy of everything.
+  backup:
+    profiles: [backup]
+    build: *backend-build
+    command: ["python", "-m", "quantdesk.apps.scheduler", "prove"]
+    environment:
+      <<: *owner-environment
+      QUANTDESK__OPERATIONS__BACKUP_DIRECTORY: /backups
+    extra_hosts: *this-computer
+    volumes: ["../config:/config:ro", "backups:/backups", "history:/history", "brokers:/brokers", "emergency:/emergency"]
+    logging: *logs
 
 volumes:
   postgres-data:
