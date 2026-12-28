@@ -5,11 +5,13 @@ it is published again, so handlers use `process_once` to make a repeat harmless.
 """
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Any, cast
 from uuid import UUID
 
+from psycopg import AsyncConnection
 from sqlalchemy import (
     URL,
     BigInteger,
@@ -33,11 +35,14 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from quantdesk.core.bus import EventBus
 from quantdesk.core.clock import Clock
 from quantdesk.core.config import ConfigError, DatabaseSettings
+from quantdesk.core.errors import ErrorCode, SystemProblem
 from quantdesk.core.events import Event, event_from_json
 
 _CONNECT_SECONDS = 5
 _STATEMENT_MILLISECONDS = 30_000
 _PUBLISHER_LOCK = 7_301_001
+CHANGES = "changes"
+"""The channel on which the triggers of the database announce a topic."""
 
 
 class Base(DeclarativeBase):
@@ -108,6 +113,49 @@ class Database:
         """Commit at the end, or undo everything if an error leaves the block."""
         async with self._sessions.begin() as session:
             yield session
+
+    async def changes(self, wait: float) -> AsyncIterator[frozenset[str]]:
+        """The topics that any process changed, soon after it saved them.
+
+        The first answer is empty: from then on nothing is missed. After that there is an empty answer
+        whenever `wait` seconds pass without a change. A lost connection raises an error.
+        """
+        async with self._engine.connect() as connection:
+            await connection.execution_options(isolation_level="AUTOCOMMIT")
+            await connection.execute(text(f"listen {CHANGES}"))
+            pool_connection = await connection.get_raw_connection()
+            driver = cast(AsyncConnection[Any], pool_connection.driver_connection)
+            try:
+                yield frozenset()
+                while True:
+                    found = frozenset(
+                        [note.payload async for note in driver.notifies(timeout=wait, stop_after=1)]
+                    )
+                    if not found:
+                        await connection.execute(text("select 1"))  # an error here means it is lost
+                    yield found
+            finally:
+                await connection.invalidate()  # another user of this connection must not listen
+
+    @asynccontextmanager
+    async def only_one(self, name: str) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+        """Holds a name for as long as the block runs. Nobody else can have it at the same time.
+
+        Gives a function that raises an error if the connection, and so the name, was lost.
+        """
+        query = select(func.pg_try_advisory_lock(func.hashtextextended(name, 0)))
+        async with self._engine.connect() as connection:
+            held = await connection.execution_options(isolation_level="AUTOCOMMIT")
+            if not await held.scalar(query):
+                raise SystemProblem(f"{name} is running already.", code=ErrorCode.SYSTEM_UNAVAILABLE)
+
+            async def still_mine() -> None:
+                await held.execute(text("select 1"))
+
+            try:
+                yield still_mine
+            finally:
+                await connection.invalidate()  # closes it, and with it the name is free again
 
     async def check(self) -> None:
         """Raise an error if the database does not answer."""

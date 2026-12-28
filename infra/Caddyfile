@@ -1,0 +1,53 @@
+# The web server for the pages and the API, on your computer and in the cloud.
+# On your computer it is plain HTTP on port 8080 of this computer. In the cloud, docker-compose.prod.yml sets
+# SITE_ADDRESS to your domain. Then Caddy gets a certificate by itself, renews it, and sends HTTP to HTTPS.
+# Keep the rule for the browser equal to frontend/vite.config.ts.
+{
+	admin off
+	persist_config off
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 2m
+			idle 2m
+		}
+	}
+}
+
+# Only for the health check inside the container.
+http://:8081 {
+	bind 127.0.0.1
+	respond "ok"
+}
+
+{$SITE_ADDRESS:http://:8080} {
+	{$SITE_TLS}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+	}
+
+	# Caddy writes the real address of the caller into X-Forwarded-For and drops what the caller claims there.
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+			Referrer-Policy no-referrer
+			X-Content-Type-Options nosniff
+			Cache-Control no-cache
+		}
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		@missing not file {path}
+		handle /assets/* {
+			file_server
+		}
+		handle {
+			rewrite @missing /index.html
+			file_server
+		}
+	}
+}

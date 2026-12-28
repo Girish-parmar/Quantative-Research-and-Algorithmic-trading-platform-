@@ -1,0 +1,90 @@
+# The cloud server. docs/runbooks/server.md explains every step. From the project folder:
+#   docker compose --env-file .env -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up --build --detach --wait
+# It needs three more values in .env: SITE_ADDRESS (your domain), REDIS_PASSWORD, and a MASTER_KEY of its own.
+# Only the web server is open to the network. It has its own certificate and sends HTTP to HTTPS.
+# This is still paper trading only: nothing here can turn on real money.
+
+# Every program has only the rights that it needs, and cannot change its own files.
+x-closed: &closed
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  tmpfs: ["/tmp"]
+
+x-cloud-environment: &cloud-environment
+  QUANTDESK__REDIS__PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+  QUANTDESK__OPERATIONS__TIME_SERVER: ${TIME_SERVER-time.cloudflare.com}
+
+x-backend: &backend
+  <<: *closed
+  environment: *cloud-environment
+  networks: [stores, outside]
+
+services:
+  postgres:
+    <<: *closed
+    user: postgres
+    tmpfs: ["/tmp", "/var/run/postgresql:uid=70,gid=70"]
+    ports: !reset []
+    networks: [stores]
+
+  redis:
+    <<: *closed
+    user: redis
+    # The password goes in as text, so that it is not in the list of processes.
+    command:
+      - sh
+      - -c
+      - |
+        printf 'appendonly yes\nappendfsync always\ndir /data\nprotected-mode no\nrequirepass "%s"\n' "$$REDISCLI_AUTH" | redis-server -
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    ports: !reset []
+    networks: [stores]
+
+  migrate: *backend
+
+  api:
+    <<: *closed
+    environment:
+      <<: *cloud-environment
+      QUANTDESK__API__ALLOWED_ORIGINS: https://${SITE_ADDRESS:?Set SITE_ADDRESS in .env to your domain, such as desk.example.com}
+      QUANTDESK__API__WEB_SERVER: &web-network ${WEB_NETWORK:-172.30.90.0/28}
+    ports: !reset []
+    networks: [stores, outside, web]
+
+  scheduler: *backend
+  marketdata: *backend
+  trader: *backend
+  watchdog: *backend
+  backup: *backend
+
+  # A large backtest must never take the memory of the program that trades.
+  research:
+    <<: *backend
+    mem_limit: ${RESEARCH_MEMORY:-4g}
+
+  frontend:
+    <<: *closed
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?}
+      SITE_TLS: ${SITE_TLS:-}
+    ports: !override
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes: ["certificates:/data"]
+    networks: [web]
+
+networks:
+  # The stores cannot reach the internet, and the web server cannot reach the stores.
+  stores:
+    internal: true
+  outside:
+  web:
+    ipam:
+      config:
+        - subnet: *web-network
+
+volumes:
+  certificates:

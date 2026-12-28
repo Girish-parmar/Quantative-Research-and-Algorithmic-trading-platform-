@@ -3,18 +3,27 @@ FROM python:3.13.18-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e66
 RUN pip install --no-cache-dir uv==0.11.32
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-dev --no-install-project \
+    && echo /app/own > "$(.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')/own.pth"
+# Our own program is kept apart. So a new version adds a few megabytes to the disk, not all libraries again.
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+RUN uv pip install --no-deps --target /app/own .
 
 FROM python:3.13.18-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 # The backup programs must be the same main version as the database.
+# Then everything goes that the app never uses. What is not there needs no repair and helps no attacker.
 RUN apt-get update && apt-get install --yes --no-install-recommends postgresql-client-17 \
-    && rm -rf /var/lib/apt/lists/*
-RUN useradd --system --no-create-home --uid 10001 quantdesk \
-    && install --directory --owner=quantdesk --mode=700 /backups
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --no-create-home --uid 10001 quantdesk \
+    && install --directory --owner=quantdesk --mode=700 /backups /history /brokers /emergency \
+    && pip uninstall --yes --quiet --root-user-action=ignore pip \
+    && dpkg --purge --force-depends --force-remove-essential --force-remove-protected \
+        apt libapt-pkg7.0 login mount util-linux bsdutils ncurses-bin libmount1 libblkid1 libsmartcols1 \
+        liblastlog2-2 libsystemd0 libudev1 libsqlite3-0 libncursesw6 postgresql-client-common \
+        perl perl-modules-5.40 libperl5.40 perl-base
 COPY --from=build /app/.venv /app/.venv
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY --from=build /app/own /app/own
+ENV PATH=/app/.venv/bin:/usr/lib/postgresql/17/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY alembic.ini ./
 COPY migrations ./migrations

@@ -2,9 +2,10 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from typing import Protocol
 from uuid import UUID
 
 from quantdesk.core.errors import InputError
@@ -116,6 +117,65 @@ def _filled_in(**values: str) -> None:
 def _check_legs(legs: tuple["Leg", ...]) -> None:
     _require(bool(legs), "an order needs at least one leg")
     _require(len({leg.instrument_id for leg in legs}) == len(legs), "an instrument appears in two legs")
+
+
+class Timeframe(StrEnum):
+    M1 = "1m"
+    M5 = "5m"
+    M15 = "15m"
+    M30 = "30m"
+    H1 = "1h"
+    D1 = "1d"
+
+    @property
+    def length(self) -> timedelta | None:
+        """None for a day, because a trading day has no fixed length."""
+        return _LENGTHS.get(self)
+
+
+_LENGTHS = {
+    Timeframe.M1: timedelta(minutes=1),
+    Timeframe.M5: timedelta(minutes=5),
+    Timeframe.M15: timedelta(minutes=15),
+    Timeframe.M30: timedelta(minutes=30),
+    Timeframe.H1: timedelta(hours=1),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    """The regular trading hours of one day. History and live prices build their bars from it."""
+
+    day: date
+    opens: datetime
+    closes: datetime
+
+    def __post_init__(self) -> None:
+        _zoned(opens=self.opens, closes=self.closes)
+        _require(self.opens < self.closes, "the market closes before it opens")
+
+    def bar_times(self, timeframe: Timeframe) -> list[tuple[datetime, datetime]]:
+        """The first bar starts at the open. The last one ends at the close, so it may be shorter."""
+        length = timeframe.length or self.closes - self.opens
+        starts = [self.opens]
+        while starts[-1] + length < self.closes:
+            starts.append(starts[-1] + length)
+        return [(start, min(start + length, self.closes)) for start in starts]
+
+    def bar_at(self, moment: datetime, timeframe: Timeframe) -> tuple[datetime, datetime] | None:
+        """The bar that a trade at this moment belongs to. None outside regular hours."""
+        if not self.opens <= moment < self.closes:
+            return None
+        length = timeframe.length or self.closes - self.opens
+        start = self.opens + (moment - self.opens) // length * length
+        return start, min(start + length, self.closes)
+
+
+class TradingCalendar(Protocol):
+    def session(self, day: date) -> Session | None: ...
+    def sessions(self, start: datetime, end: datetime) -> list[Session]: ...
+    def next_session(self, after: datetime) -> Session: ...
+    def is_open(self, moment: datetime) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)

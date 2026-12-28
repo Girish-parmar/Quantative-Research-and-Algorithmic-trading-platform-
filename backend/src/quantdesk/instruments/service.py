@@ -1,6 +1,6 @@
 """Add, find, rename and adjust instruments."""
 
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
 from uuid import UUID
@@ -33,11 +33,30 @@ class InstrumentService:
         async with self._change() as session:
             await self._add(session, item, symbols)
 
+    async def add_many(self, items: Sequence[tuple[Instrument, Mapping[Source, str]]]) -> None:
+        """All of them or none."""
+        async with self._change() as session:
+            for item, symbols in items:
+                await self._add(session, item, symbols)
+
     @staticmethod
     async def _add(session: AsyncSession, item: Instrument, symbols: Mapping[Source, str]) -> None:
         await InstrumentRepository(session).add(item)
         names = {**symbols, Source.OWN: item.symbol}
         await SymbolMap(session).add(item.id, names, item.valid_from, item.valid_to)
+
+    async def add_name(self, source: Source, instrument_id: UUID, symbol: str) -> None:
+        """A name that a source always had, and that we did not know yet. Twice the same does no harm."""
+        async with self._change() as session:
+            row = await self._row(session, instrument_id, lock=True)
+            names = SymbolMap(session)
+            try:
+                if await names.symbol(instrument_id, source, row.valid_from) == symbol:
+                    return
+            except InstrumentNotFoundError:
+                await names.add(instrument_id, {source: symbol}, row.valid_from, row.valid_to)
+                return
+        raise InstrumentError("This source has another name for this instrument already.")
 
     async def rename(
         self, instrument_id: UUID, symbol: str, symbols: Mapping[Source, str], when: datetime
@@ -65,6 +84,13 @@ class InstrumentService:
         """An ended instrument can still be read, so that old orders stay readable."""
         async with self._database.transaction() as session:
             return await self._read(session, instrument_id, as_of)
+
+    async def get_many(self, instrument_ids: Sequence[UUID], as_of: datetime) -> dict[UUID, Instrument]:
+        """The same answers as `get`, with one question to the database. Unknown ones are left out."""
+        async with self._database.transaction() as session:
+            rows = list(await InstrumentRepository(session).get_many(instrument_ids))
+            names = await SymbolMap(session).own_names([row.id for row in rows], as_of)
+        return {row.id: to_instrument(row, names[row.id]) for row in rows if row.id in names}
 
     async def to_symbol(self, instrument_id: UUID, source: Source, as_of: datetime) -> str:
         async with self._database.transaction() as session:

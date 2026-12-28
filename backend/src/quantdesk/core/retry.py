@@ -6,6 +6,7 @@ the caller must ask the broker about it.
 
 import asyncio
 import random
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 
@@ -51,6 +52,32 @@ async def submit_once[T](operation: Operation[T], *, timeout: float) -> T:
             action="Do not send it again. Look it up at the broker by its client order ID.",
             code=ErrorCode.ORDER_UNKNOWN,
         ) from error
+
+
+class RateLimit:
+    """Waits, so that no period of this length ever has more calls than allowed."""
+
+    def __init__(
+        self,
+        calls: int,
+        period: timedelta,
+        clock: Clock,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._last: deque[datetime] = deque(maxlen=calls)
+        self._period = period
+        self._clock = clock
+        self._sleep = sleep
+        self._turn = asyncio.Lock()
+
+    async def wait(self) -> None:
+        async with self._turn:
+            while len(self._last) == self._last.maxlen:
+                left = self._last[0] + self._period - self._clock.now()
+                if left <= timedelta(0):
+                    break
+                await self._sleep(left.total_seconds())
+            self._last.append(self._clock.now())
 
 
 class CircuitBreaker:

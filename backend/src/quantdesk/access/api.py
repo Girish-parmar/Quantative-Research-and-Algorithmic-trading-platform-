@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.service import AccessService
-from quantdesk.core.domain import Permission, Principal, requires
+from quantdesk.core.domain import Mode, Permission, Principal, requires
 
 SESSION_COOKIE = "__Host-session"
 
@@ -51,6 +51,21 @@ class Me(BaseModel):
     confirmed_at: datetime
 
 
+class InvitationStart(BaseModel):
+    """The only time the secret of the phone is shown."""
+
+    name: str
+    code_secret: str
+    code_address: str
+
+
+class SessionView(BaseModel):
+    mode: Mode
+    prices: str
+    """Where live prices come from. `sample` means that they are made up."""
+    person: Me | None
+
+
 class AuditLine(BaseModel):
     at: datetime
     user_id: UUID | None
@@ -64,7 +79,7 @@ def _principal(request: Request) -> Principal:
     return cast(Principal, request.state.principal)
 
 
-def access_router(access: AccessService, audit: AuditTrail) -> APIRouter:
+def access_router(access: AccessService, audit: AuditTrail, mode: Mode, prices: str) -> APIRouter:
     router = APIRouter(prefix="/api/v1", tags=["access"])
 
     @router.post("/auth/login")
@@ -76,10 +91,10 @@ def access_router(access: AccessService, audit: AuditTrail) -> APIRouter:
 
     @router.post("/auth/invitation/start")
     @requires(Permission.PUBLIC)
-    async def start(body: TokenBody) -> dict[str, str]:
+    async def start(body: TokenBody) -> InvitationStart:
         name, secret = await access.start_invitation(body.token)
         address = f"otpauth://totp/QuantDesk:{quote(name)}?secret={secret}&issuer=QuantDesk"
-        return {"name": name, "code_secret": secret, "code_address": address}
+        return InvitationStart(name=name, code_secret=secret, code_address=address)
 
     @router.post("/auth/invitation/finish")
     @requires(Permission.PUBLIC)
@@ -104,6 +119,17 @@ def access_router(access: AccessService, audit: AuditTrail) -> APIRouter:
     @requires(Permission.SIGNED_IN)
     async def me(request: Request) -> Me:
         return Me.model_validate(_principal(request), from_attributes=True)
+
+    @router.get("/auth/session")
+    @requires(Permission.PUBLIC)
+    async def session(request: Request) -> SessionView:
+        """For the first page. Nobody signed in is a normal answer here."""
+        person = request.state.principal
+        return SessionView(
+            mode=mode,
+            prices=prices,
+            person=Me.model_validate(person, from_attributes=True) if person else None,
+        )
 
     @router.get("/audit")
     @requires(Permission.READ_AUDIT)

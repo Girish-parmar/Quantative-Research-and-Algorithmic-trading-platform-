@@ -86,7 +86,10 @@ def parameters_router(service: ParameterService) -> APIRouter:
 
     @router.get("/sets")
     @requires(Permission.VIEW)
-    async def versions(strategy_version_id: UUID, name: Name) -> list[SetView]:
+    async def versions(strategy_version_id: UUID, name: Name | None = None) -> list[SetView]:
+        """All versions of one set. Without a name: the newest version of each set."""
+        if name is None:
+            return [_view(item) for item in await service.newest(strategy_version_id)]
         return [_view(item) for item in await service.versions(strategy_version_id, name)]
 
     @router.get("/sets/{set_id}")

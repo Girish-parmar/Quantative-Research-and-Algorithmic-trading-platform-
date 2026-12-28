@@ -7,31 +7,43 @@ refusal is recorded too.
 
 import logging
 import math
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from ipaddress import IPv4Address, ip_address, ip_network
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
+from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocketDisconnect
 
 from quantdesk.access.api import SESSION_COOKIE
 from quantdesk.access.audit_trail import AuditTrail
 from quantdesk.access.service import AccessService
 from quantdesk.apps.wiring import Container
 from quantdesk.core.clock import Clock
+from quantdesk.core.domain import Permission
 from quantdesk.core.errors import AccessError, AppError, ErrorCode, InputError, SystemProblem
 from quantdesk.core.ids import new_trace_id
 from quantdesk.core.logging import current_trace_id, log_event, trace_context
 
 _LOGGER = logging.getLogger(__name__)
+_FIELD = re.compile(r"[a-z_]{1,40}|\d{1,6}|Idempotency-Key")
+"""How this program names its own fields, and a place in a list."""
 _READ_ONLY = {"GET", "HEAD", "OPTIONS"}
+_ZERO = re.compile(rb"(?<!\\)(?:\\\\)*\\u0000")  # as JSON writes it, but not the text of a backslash
 _MINUTE = timedelta(minutes=1)
 _MAX_CALLERS = 10_000
+_ANSWERED = {"http", "websocket"}
+BACKGROUND = "X-Background"
+"""A page sends this when nobody used it lately. Such a request does not keep the login alive."""
 
 SAFE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -46,6 +58,7 @@ _STATUS = {
     ErrorCode.INPUT_NOT_FOUND: 404,
     ErrorCode.INPUT_TOO_LARGE: 413,
     ErrorCode.PARAM_OUT_OF_RANGE: 422,
+    ErrorCode.DATA_BAD_PRICE: 422,
     ErrorCode.ACCESS_DENIED: 403,
     ErrorCode.ACCESS_CONFIRM_NEEDED: 403,
     ErrorCode.ACCESS_TOO_MANY_REQUESTS: 429,
@@ -61,6 +74,16 @@ _REFUSED = 409
 
 
 # ---- the one error format ------------------------------------------------
+
+
+class FailedRequest(BaseModel):
+    """The shape of every failed request."""
+
+    code: ErrorCode
+    message: str
+    action: str
+    trace_id: str | None
+    retryable: bool
 
 
 def error_response(error: AppError, status: int | None = None) -> JSONResponse:
@@ -82,10 +105,18 @@ async def _http_error(_: Request, error: Exception) -> Response:
     return error_response(InputError("This request is not allowed here."), status)
 
 
+def _field(name: str) -> str:
+    return name if _FIELD.fullmatch(name) else "?"
+
+
 async def _validation_error(_: Request, error: Exception) -> Response:
-    """Name each wrong field. The value is left out, because it may be a secret."""
+    """Name each wrong field. The value is left out, because it may be a secret.
+
+    So is a name that the caller made up. It may be a key that was pasted into the wrong place.
+    """
     problems = error.errors() if isinstance(error, RequestValidationError) else []
-    names = sorted({".".join(str(part) for part in item["loc"][1:]) or "request" for item in problems})
+    places = [[_field(str(part)) for part in item["loc"][1:]] for item in problems]
+    names = sorted({".".join(place) or "request" for place in places})
     return error_response(
         InputError(
             f"These fields are missing or wrong: {', '.join(names)}.", action="Correct them and try again."
@@ -138,6 +169,9 @@ class ErrorMiddleware:
         self._allowed_origins = frozenset(allowed_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await self._close_after_error(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
@@ -156,6 +190,17 @@ class ErrorMiddleware:
             response = error_response(self._named(error))
             self._add_headers(response, Headers(scope=scope).get("origin"))
             await response(scope, receive, send)
+
+    async def _close_after_error(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """A live connection has no answer to send, so the reason is in the closing number."""
+        try:
+            await self._app(scope, receive, send)
+        except WebSocketDisconnect:
+            return  # the page was closed, or its computer sleeps
+        except Exception as error:  # noqa: BLE001 - _named logs it
+            named = self._named(error)
+            code = 4000 + _STATUS.get(named.code, _REFUSED)
+            await send({"type": "websocket.close", "code": code, "reason": named.code})
 
     @staticmethod
     def _named(error: Exception) -> AppError:
@@ -183,7 +228,10 @@ class ErrorMiddleware:
 
 
 class SizeLimitMiddleware:
-    """Reads the whole body first and stops at the limit, whatever size the caller claims."""
+    """Reads the whole body first and stops at the limit, whatever size the caller claims.
+
+    It also refuses the zero character: PostgreSQL cannot store it, and nobody types it.
+    """
 
     def __init__(self, app: ASGIApp, max_bytes: int) -> None:
         self._app = app
@@ -199,6 +247,8 @@ class SizeLimitMiddleware:
         body = await self._read(receive)
         if body is None:
             return
+        if "\0" in scope["path"] or b"%00" in scope["query_string"] or _ZERO.search(body):
+            raise InputError("A text may not contain the zero character.")
         delivered = False
 
         async def replay() -> Message:
@@ -252,22 +302,44 @@ class LoginMiddleware:
         self._access = access
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            token = Request(scope).cookies.get(SESSION_COOKIE)
+        if scope["type"] in _ANSWERED:
+            caller = HTTPConnection(scope)
+            in_use = scope["type"] == "http" and BACKGROUND not in caller.headers
+            token = caller.cookies.get(SESSION_COOKIE)
             scope.setdefault("state", {})["principal"] = (
-                await self._access.principal(token) if token else None
+                await self._access.principal(token, in_use=in_use) if token else None
             )
         await self._app(scope, receive, send)
 
 
-def _caller(scope: Scope) -> str:
-    return scope["client"][0] if scope.get("client") else "unknown"
+def caller_of(scope: Scope) -> str:
+    """One line with IPv6 has very many addresses, so there the first half counts."""
+    if not scope.get("client"):
+        return "unknown"
+    text = str(scope["client"][0])
+    try:
+        address = ip_address(text)
+    except ValueError:
+        return text
+    if isinstance(address, IPv4Address):
+        return text
+    return str(address.ipv4_mapped or ip_network((address, 64), strict=False))
 
 
 @dataclass(slots=True)
 class _Allowance:
     left: float
     updated: datetime
+
+
+def _is_emergency(scope: Scope) -> bool:
+    """The owner can always stop trading, also when something else uses up the allowance."""
+    person = scope["state"]["principal"]
+    return (
+        scope["path"].startswith("/api/v1/emergency")
+        and person is not None
+        and Permission.MANAGE_BROKERS in person.permissions
+    )
 
 
 class RateLimitMiddleware:
@@ -284,13 +356,15 @@ class RateLimitMiddleware:
         self._callers: dict[str, _Allowance] = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and self._counts(scope):
-            self._count(_caller(scope))
+        if scope["type"] in _ANSWERED and self._counts(scope) and not _is_emergency(scope):
+            self._count(caller_of(scope))
         await self._app(scope, receive, send)
 
     def _counts(self, scope: Scope) -> bool:
         return not self._prefix or (
-            scope["path"].startswith(self._prefix) and scope["method"] not in _READ_ONLY
+            scope["type"] == "http"
+            and scope["path"].startswith(self._prefix)
+            and scope["method"] not in _READ_ONLY
         )
 
     def _count(self, caller: str) -> None:
@@ -319,7 +393,8 @@ class CrossSiteMiddleware:
         self._allowed_origins = frozenset(allowed_origins)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["method"] not in _READ_ONLY:
+        is_live = scope["type"] == "websocket"
+        if is_live or (scope["type"] == "http" and scope["method"] not in _READ_ONLY):
             headers = Headers(scope=scope)
             origin = headers.get("origin")
             missing_but_safe = origin is None and "cookie" not in headers
@@ -367,14 +442,14 @@ class AuditMiddleware:
             f"{scope['method']} {scope['path']}",
             outcome,
             user_id=principal.user_id if principal else None,
-            address=_caller(scope),
+            address=caller_of(scope),
         )
 
 
-def permission_check(access: AccessService) -> Callable[[Request], None]:
+def permission_check(access: AccessService) -> Callable[[HTTPConnection], None]:
     """Runs before every route. A route without a permission is closed."""
 
-    def check(request: Request) -> None:
+    def check(request: HTTPConnection) -> None:
         endpoint = request.scope["route"].endpoint
         access.check(request.state.principal, getattr(endpoint, "permission", None))
 
@@ -402,7 +477,7 @@ def install_middleware(app: FastAPI, container: Container) -> None:
         allow_origins=origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "Idempotency-Key"],
+        allow_headers=["Content-Type", "Idempotency-Key", BACKGROUND],
         expose_headers=["X-Trace-Id", "Retry-After"],
     )
     app.add_middleware(SafeHeadersMiddleware)

@@ -85,7 +85,7 @@ DEFINITIONS = (
         Kind.TIME_ZONE,
         "America/New_York",
         _USER,
-        "Time zone name, such as Asia/Kolkata.",
+        "Usually that of the stock market: America/New_York.",
     ),
     SettingDefinition("notifications.quiet_start", Kind.TIME, "22:00", _USER, "Quiet hours begin, as HH:MM."),
     SettingDefinition(

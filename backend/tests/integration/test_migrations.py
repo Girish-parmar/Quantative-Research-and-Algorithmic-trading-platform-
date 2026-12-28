@@ -16,11 +16,18 @@ INDEXES = """
 select indexname, indexdef from pg_indexes where schemaname = 'public' and tablename <> 'alembic_version'
 """
 
+TRIGGERS = """
+select c.relname, t.tgname, pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+where not t.tgisinternal
+"""
+
 
 def schema(settings: DatabaseSettings) -> list[tuple[object, ...]]:
     engine = create_engine(database_url(settings, admin=True))
     with engine.connect() as connection:
-        rows = [tuple(row) for query in (COLUMNS, INDEXES) for row in connection.execute(text(query))]
+        rows = [
+            tuple(row) for query in (COLUMNS, INDEXES, TRIGGERS) for row in connection.execute(text(query))
+        ]
     engine.dispose()
     return sorted(rows, key=str)
 

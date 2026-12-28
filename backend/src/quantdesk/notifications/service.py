@@ -166,6 +166,18 @@ class NotificationService:
         """Keep the addresses in memory, for when the database is down."""
         self._remembered = {user_id: await self._addresses(user_id) for user_id in await self.recipients()}
 
+    def addresses(self) -> dict[UUID, dict[str, str]]:
+        """What is kept in memory, so that a process can also keep it on its disk."""
+        return {
+            person: {c.name: address for c, address in known} for person, known in self._remembered.items()
+        }
+
+    def restore_addresses(self, known: Mapping[UUID, Mapping[str, str]]) -> None:
+        self._remembered = {
+            person: [(c, names[c.name]) for c in self._channels if c.name in names]
+            for person, names in known.items()
+        }
+
     async def send_directly(self, notice: Notice) -> None:
         title, text = _message([notice])
         for addresses in self._remembered.values():

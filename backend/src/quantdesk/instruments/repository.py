@@ -1,6 +1,6 @@
 """Instruments table. The name is kept in the symbol map, because it can change."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -56,6 +56,10 @@ class InstrumentRepository:
 
     async def get(self, instrument_id: UUID, *, lock: bool = False) -> InstrumentRow | None:
         return await self._session.get(InstrumentRow, instrument_id, with_for_update=lock)
+
+    async def get_many(self, instrument_ids: Sequence[UUID]) -> Iterable[InstrumentRow]:
+        query = select(InstrumentRow).where(InstrumentRow.id.in_(instrument_ids))
+        return (await self._session.scalars(query)).all()
 
     async def options_of(self, underlying_id: UUID) -> Iterable[InstrumentRow]:
         return (

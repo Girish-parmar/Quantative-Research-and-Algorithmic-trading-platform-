@@ -4,8 +4,10 @@ import base64
 import os
 import secrets
 import subprocess
+import tomllib
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -108,8 +110,9 @@ async def database(database_settings: DatabaseSettings, alembic_config: Config) 
     store = Database(database_settings)
     yield store
     await store.close()
+    owner.dispose()  # a test may have put another database in its place
     with owner.begin() as connection:
-        connection.execute(text("drop table effects"))
+        connection.execute(text("drop table if exists effects"))
     owner.dispose()
 
 
@@ -124,6 +127,13 @@ async def redis(redis_settings: RedisSettings) -> AsyncIterator[Redis]:
 @pytest.fixture
 def clock() -> SimulatedClock:
     return SimulatedClock(datetime(2025, 1, 2, 14, 30, tzinfo=UTC))
+
+
+def load_limits() -> dict[str, object]:
+    """The owner's real limits."""
+    limits = tomllib.loads((BACKEND.parent / "config/risk_limits.toml").read_text(), parse_float=Decimal)
+    gates = tomllib.loads((BACKEND.parent / "config/gates.toml").read_text(), parse_float=Decimal)
+    return {"order_limits": limits.pop("order"), "risk_limits": limits, "gates": gates}
 
 
 @pytest.fixture
@@ -151,6 +161,15 @@ def settings(database_settings: DatabaseSettings, redis_settings: RedisSettings,
             },
             "notifications": {"email_host": "", "email_port": 587, "email_user": "", "email_from": ""},
             "operations": {"backup_directory": tmp_path, "backups_kept": 2, "min_free_disk": 0.01},
+            "history": {"directory": tmp_path / "history"},
+            "brokers": {
+                "directory": tmp_path / "brokers",
+                "alpaca": "https://paper-api.alpaca.markets",
+                "ibkr": "127.0.0.1:4002",
+            },
+            "live_prices": {"source": "alpaca", "stock_feed": "iex", "option_feed": "indicative"},
+            "emergency": {"directory": tmp_path / "emergency"},
+            **load_limits(),
         }
     )
 

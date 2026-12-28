@@ -28,9 +28,12 @@ class FakeChannel:
     def __init__(self, name: str, setting: str) -> None:
         self.name, self.setting = name, setting
         self.broken = False
+        self.fault: Exception | None = None
         self.sent: list[tuple[str, str, str]] = []
 
     async def send(self, address: str, title: str, text: str) -> None:
+        if self.fault:
+            raise self.fault
         if self.broken:
             raise ChannelError(f"{self.name} did not answer.")
         self.sent.append((address, title, text))
@@ -85,6 +88,15 @@ async def test_a_failed_channel_falls_back_to_the_next(desk: Desk) -> None:
     assert await desk.counts_after_delivery() == (0, 1)
     results = [(d.channel, d.error) for d in await desk.service.deliveries()]
     assert results == [("telegram", "telegram did not answer."), ("email", None)]
+
+
+async def test_a_channel_with_an_unexpected_fault_also_falls_back(desk: Desk) -> None:
+    desk.telegram.fault = RuntimeError("a mistake in the code")
+    await desk.service.raise_alert(HIGH)
+    await desk.service.raise_alert(CRITICAL)
+    assert await desk.counts_after_delivery() == (0, 2)
+    errors = {d.error for d in await desk.service.deliveries() if d.channel == "telegram"}
+    assert errors == {"Unexpected RuntimeError."}
 
 
 async def test_a_high_alert_is_sent_once_on_the_first_working_channel(desk: Desk) -> None:

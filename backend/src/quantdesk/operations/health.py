@@ -2,10 +2,13 @@
 
 import asyncio
 import platform
+import secrets
+import time
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import psutil
 from redis.asyncio import Redis
@@ -22,7 +25,9 @@ from quantdesk.core.redis_bus import RedisBus
 from quantdesk.operations.models import HealthItem
 from quantdesk.operations.repository import OperationsRepository
 
+_NEW_YORK = ZoneInfo("America/New_York")
 _SECONDS = 5
+_QUESTIONS, _WAIT_FOR_TIME, _ASK_FOR_TIME_EVERY = 3, 1.0, 60.0
 # My choice, all four.
 _MIN_FREE_MEMORY = 0.05
 _MAX_CLOCK_DIFFERENCE = timedelta(seconds=2)
@@ -44,6 +49,59 @@ def memory_free() -> float:
     return float(memory.available / memory.total)
 
 
+class _Answer(asyncio.DatagramProtocol):
+    def __init__(self) -> None:
+        self.data: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+
+    def datagram_received(self, data: bytes, _: object) -> None:
+        if not self.data.done():
+            self.data.set_result(data)
+
+    def error_received(self, error: Exception) -> None:
+        if not self.data.done():
+            self.data.set_exception(error)
+
+
+async def _ask_again_if_lost(server: str, clock: Clock) -> timedelta:
+    """The question may get lost on its way, which says nothing about the clock."""
+    for _ in range(_QUESTIONS - 1):
+        try:
+            async with asyncio.timeout(_WAIT_FOR_TIME):
+                return await _ahead_of_outside(server, clock)
+        except TimeoutError:
+            continue
+    return await _ahead_of_outside(server, clock)
+
+
+async def _ahead_of_outside(server: str, clock: Clock) -> timedelta:
+    """Asks a time server one question (RFC 4330). It learns nothing but that somebody asks."""
+    host, _, port = server.partition(":")
+    transport, answer = await asyncio.get_running_loop().create_datagram_endpoint(
+        _Answer, remote_addr=(host, int(port or 123))
+    )
+    try:
+        question = secrets.token_bytes(8)
+        sent = clock.now()
+        transport.sendto(b"\x23" + bytes(39) + question)
+        data = await answer.data
+        heard = clock.now()
+    finally:
+        transport.close()
+    knows_the_time = len(data) >= 48 and data[0] >> 6 != 3 and data[0] & 7 == 4 and 1 <= data[1] <= 15
+    if not knows_the_time or data[24:32] != question:
+        raise OSError("not an answer of a time server")
+    arrived, left = _moment(data[32:40]), _moment(data[40:48])
+    return ((sent - arrived) + (heard - left)) / 2
+
+
+def _moment(data: bytes) -> datetime:
+    """Seconds since 1900, or since 2036 when the first bit is not set."""
+    begin = (
+        datetime(1900, 1, 1, tzinfo=UTC) if data[0] & 0x80 else datetime(2036, 2, 7, 6, 28, 16, tzinfo=UTC)
+    )
+    return begin + timedelta(seconds=int.from_bytes(data) / 2**32)
+
+
 class HealthChecks:
     def __init__(
         self,
@@ -63,6 +121,7 @@ class HealthChecks:
         self._settings = settings
         self._disk_free = disk_free
         self._memory_free = memory_free
+        self._outside: tuple[float, timedelta] | None = None
 
     async def run(self) -> list[HealthItem]:
         """Every check runs, whatever happens to the others. No answer counts as a problem."""
@@ -102,7 +161,16 @@ class HealthChecks:
         return HealthItem("database", "Answers.")
 
     async def _clock_difference(self) -> HealthItem:
-        """Compared with the database. On one computer both share a clock, so this finds little there."""
+        """The database often shares our clock. Then only a time server outside finds a mistake."""
+        if self._settings.time_server:
+            now = time.monotonic()
+            if self._outside is None or now - self._outside[0] > _ASK_FOR_TIME_EVERY:
+                self._outside = now, abs(await _ask_again_if_lost(self._settings.time_server, self.clock))
+            away = self._outside[1]
+            code = ErrorCode.CLOCK_DRIFT if away > _MAX_CLOCK_DIFFERENCE else None
+            return HealthItem(
+                "clock", f"{away.total_seconds():.1f} seconds from the time server outside.", code
+            )
         before = self.clock.now()
         async with self._database.transaction() as session:
             theirs = cast(datetime, await session.scalar(select(func.clock_timestamp())))
@@ -122,14 +190,16 @@ class HealthChecks:
         oldest = min((moment for moment in waiting if moment is not None), default=None)
         if oldest is None or self.clock.now() - oldest <= _MAX_EVENT_WAIT:
             return HealthItem("events", "No event waits too long.")
-        text = f"An event has been waiting since {oldest:%Y-%m-%d %H:%M} UTC."
+        text = f"An event has been waiting since {oldest.astimezone(_NEW_YORK):%Y-%m-%d %H:%M} in New York."
         return HealthItem("events", text, ErrorCode.SYSTEM_UNAVAILABLE)
 
     async def _backup(self) -> HealthItem:
         async with self._database.transaction() as session:
             newest = await OperationsRepository(session).backups(limit=1)
         if newest and self.clock.now() - newest[0].created_at <= _MAX_BACKUP_AGE:
-            return HealthItem("backup", f"Made at {newest[0].created_at:%Y-%m-%d %H:%M} UTC.")
+            return HealthItem(
+                "backup", f"Made at {newest[0].created_at.astimezone(_NEW_YORK):%Y-%m-%d %H:%M} in New York."
+            )
         return HealthItem("backup", "There is no recent backup.", ErrorCode.SYSTEM_UNAVAILABLE)
 
     async def versions(self) -> dict[str, str]:

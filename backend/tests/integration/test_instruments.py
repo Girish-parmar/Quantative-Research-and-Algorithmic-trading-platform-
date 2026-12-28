@@ -149,3 +149,15 @@ async def test_an_expired_contract_can_still_be_looked_up(service: InstrumentSer
     assert found == call
     assert found.is_expired(later)
     assert (await service.chain(aapl.id, later)).contracts == ()
+
+
+async def test_many_at_once_are_the_same_as_one_by_one(service: InstrumentService) -> None:
+    first, second = share("AAA"), share("BBB", datetime(2024, 1, 2, tzinfo=UTC))
+    for item in (first, second):
+        await service.add(item, {A: item.symbol})
+    await service.rename(first.id, "AAX", {}, datetime(2023, 1, 3, tzinfo=UTC))
+    ids = [first.id, second.id, uuid4()]
+    assert await service.get_many(ids, NOW) == {i.id: await service.get(i.id, NOW) for i in (first, second)}
+    early = datetime(2022, 1, 3, tzinfo=UTC)
+    assert await service.get_many(ids, early) == {first.id: await service.get(first.id, early)}
+    assert await service.get_many([], NOW) == {}

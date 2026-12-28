@@ -51,6 +51,8 @@ async def test_personal_mode_limits_the_number_of_people(owner: AsyncClient) -> 
     assert "4 people" in refused.json()["message"]
     assert (await owner.post(f"{USERS}/{ids[0]}/disable")).status_code == 200
     await invite(owner, "d")
+    no_room = await owner.post(f"{USERS}/{ids[0]}/reset-login")  # it would be the fifth person
+    assert (no_room.status_code, "4 people" in no_room.json()["message"]) == (422, True)
 
 
 async def test_nobody_becomes_owner_and_the_owner_stays(owner: AsyncClient) -> None:

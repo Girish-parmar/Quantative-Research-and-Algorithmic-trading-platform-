@@ -2,15 +2,22 @@
 
 The file holds encrypted secrets, but not the master key. Keep that key somewhere else, because a
 backup is of little use without it.
+
+A copy for another computer is one stream (tar) with the database and the files beside it. infra/backup.sh
+encrypts it.
 """
 
 import asyncio
 import hashlib
+import io
+import json
 import os
-from collections.abc import AsyncIterator, Sequence
+import shutil
+import tarfile
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import ClassVar
+from pathlib import Path, PurePosixPath
+from typing import IO, ClassVar
 
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,6 +33,10 @@ from quantdesk.operations.models import BackupRecord
 from quantdesk.operations.repository import OperationsRepository
 
 _ALL = 1_000_000
+_ABOUT, _DATABASE, _END = "backup.json", "database.dump", "end"
+_UNFINISHED = {".new", ".part", ".lock"}
+_NEW = ".restoring"
+"""Files wait in this folder until the whole copy was read and checked."""
 
 
 class BackupService:
@@ -68,6 +79,58 @@ class BackupService:
         record = BackupRecord(identity, final.name, final.stat().st_size, sum(counts.values()), digest, now)
         await self._save_and_remove_old(record)
         return record
+
+    # ---- a whole copy for another computer ----
+
+    async def pack(self, output: IO[bytes], folders: Mapping[str, Path]) -> BackupRecord:
+        """The database first. So the files are never older than what the database says about them."""
+        record = await self.create()
+        dump = self._settings.backup_directory / record.file
+        about = json.dumps({"rows": record.rows, "sha256": record.sha256}).encode()
+        await asyncio.to_thread(_write, output, about, dump, folders)
+        return record
+
+    async def check(self, source: IO[bytes], folders: Mapping[str, Path]) -> int:
+        """Reads all of it and says how many files are beside the database."""
+        return await asyncio.to_thread(_read, source, folders, None)
+
+    async def unpack(self, source: IO[bytes], folders: Mapping[str, Path]) -> None:
+        """Only on a new computer. Nothing is in its place before everything was read and compared."""
+        if await self._has_people() or any(_files(folder) for folder in folders.values()):
+            raise BackupError("This computer already has data. A copy is only restored to an empty one.")
+        waiting = {name: folder / _NEW for name, folder in folders.items()}
+        self._settings.backup_directory.mkdir(parents=True, exist_ok=True)
+        dump = self._settings.backup_directory / "restoring.part"
+        try:
+            await asyncio.to_thread(_read, source, waiting, dump)
+            await self._load(dump)
+            for name, folder in waiting.items():
+                for item in folder.iterdir() if folder.exists() else ():
+                    item.rename(folders[name] / item.name)
+        finally:
+            dump.unlink(missing_ok=True)
+            for folder in waiting.values():
+                await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+
+    async def _has_people(self) -> bool:
+        async with self._connect(self._owner.name) as connection:
+            if await connection.scalar(text("SELECT to_regclass('users')")) is None:
+                return False
+            return bool(await connection.scalar(text("SELECT count(*) FROM users")))
+
+    async def _load(self, dump: Path) -> None:
+        """Under another name first, so that a damaged file changes nothing."""
+        await self._replace_copy(create=True)
+        with dump.open("rb") as source:
+            await self._run("pg_restore", "--exit-on-error", f"--dbname={self._copy}", source=source.fileno())
+        async with self._connect("postgres") as connection:
+            await connection.execution_options(isolation_level="AUTOCOMMIT")
+            quote = connection.dialect.identifier_preparer.quote
+            here, copy = quote(self._owner.name), quote(self._copy)
+            await connection.execute(text(f"DROP DATABASE {here} WITH (FORCE)"))
+            await connection.execute(text(f"ALTER DATABASE {copy} RENAME TO {here}"))
+
+    # ---- the daily one ----
 
     async def _dump_and_count(self, part: Path) -> dict[str, int]:
         """Count and dump the same moment, although the application keeps writing."""
@@ -167,3 +230,73 @@ async def _count_rows(connection: AsyncConnection) -> dict[str, int]:
 def _sha256(file: Path) -> str:
     with file.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def _files(folder: Path) -> list[Path]:
+    """Without those that another process is just writing."""
+    found = (file for file in folder.rglob("*") if file.suffix not in _UNFINISHED)
+    return sorted(file for file in found if file.is_file() and not file.is_symlink())
+
+
+def _write(output: IO[bytes], about: bytes, dump: Path, folders: Mapping[str, Path]) -> None:
+    with tarfile.open(fileobj=output, mode="w|") as archive:
+        _add(archive, _ABOUT, about)
+        archive.add(dump, _DATABASE)
+        for name, folder in folders.items():
+            for file in _files(folder):
+                with file.open("rb") as content:  # another process may put a newer one in its place
+                    archive.addfile(
+                        archive.gettarinfo(None, f"{name}/{file.relative_to(folder)}", content), content
+                    )
+        _add(archive, _END, b"")
+
+
+def _add(archive: tarfile.TarFile, name: str, data: bytes) -> None:
+    item = tarfile.TarInfo(name)
+    item.size = len(data)
+    archive.addfile(item, io.BytesIO(data))
+
+
+def _read(source: IO[bytes], folders: Mapping[str, Path], dump: Path | None) -> int:
+    """Without a place for the database, it only checks."""
+    names, about = [], None
+    try:
+        with tarfile.open(fileobj=source, mode="r|") as archive:
+            for item in archive:
+                content = archive.extractfile(item)
+                if content is None:
+                    raise BackupError(f"The copy holds something that is not a file: {item.name}.")
+                names.append(item.name)
+                if item.name == _ABOUT:
+                    about = json.loads(content.read())
+                elif item.name == _DATABASE:
+                    if about is None or _take(content, dump) != about["sha256"]:
+                        raise BackupError("The database in this copy is damaged.")
+                elif item.name != _END:
+                    place = _place(item.name, folders)
+                    _take(content, place if dump else None)
+    except (tarfile.TarError, EOFError, ValueError, OSError) as error:
+        raise BackupError(f"This copy cannot be read: {error}.") from error
+    if names[:2] != [_ABOUT, _DATABASE] or names[-1] != _END:
+        raise BackupError("This copy is not whole.")
+    return len(names) - 3
+
+
+def _place(name: str, folders: Mapping[str, Path]) -> Path:
+    path = PurePosixPath(name)
+    if ".." in path.parts or len(path.parts) < 2 or path.parts[0] not in folders:
+        raise BackupError(f"The copy holds an unexpected file: {name}.")
+    return folders[path.parts[0]].joinpath(*path.parts[1:])
+
+
+def _take(content: IO[bytes], place: Path | None) -> str:
+    """The fingerprint of what was read, and saved if there is a place for it."""
+    digest = hashlib.sha256()
+    if place is not None:
+        place.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle = os.open(place or os.devnull, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "wb") as output:
+        while block := content.read(1 << 20):
+            digest.update(block)
+            output.write(block)
+    return digest.hexdigest()

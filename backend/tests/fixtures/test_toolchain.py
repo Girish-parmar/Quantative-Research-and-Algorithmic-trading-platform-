@@ -8,6 +8,8 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
+from packaging.markers import Marker
+
 import quantdesk
 
 BACKEND = Path(__file__).resolve().parents[2]
@@ -29,7 +31,11 @@ def test_package_is_installed() -> None:
 def test_every_dependency_is_pinned_and_installed_exactly() -> None:
     assert pins()
     for pin in pins():
-        match = re.fullmatch(r"([A-Za-z0-9_.-]+)(?:\[[a-z,]+\])?==([0-9][0-9A-Za-z.]*)", pin)
+        pin, _, marker = pin.partition("; ")
+        if marker and not Marker(marker).evaluate():
+            continue  # for another operating system
+        # "+cpu" names the build, so that the one for graphics cards is noticed too
+        match = re.fullmatch(r"([A-Za-z0-9_.-]+)(?:\[[a-z,]+\])?==([0-9][0-9A-Za-z.]*(?:\+[a-z]+)?)", pin)
         assert match, f"{pin} is not an exact version"
         assert version(match[1]) == match[2]
 

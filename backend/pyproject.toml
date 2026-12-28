@@ -12,15 +12,29 @@ dependencies = [
     "fastapi==0.168.5",
     "httpx==0.29.0",
     "ib-async==3.1.0",
+    "numpy==2.5.5",
     "psutil==7.2.2",
     "psycopg[binary]==3.3.11",
     "pyarrow==27.0.0",
     "pydantic==2.14.4",
     "redis==8.2.1",
+    "scikit-learn==1.10.0",
     "sqlalchemy[asyncio]==2.1.10",
+    "torch==2.16.0+cpu; sys_platform != 'darwin'",
+    "torch==2.16.0; sys_platform == 'darwin'",
     "tzdata==2026.6",
     "uvicorn[standard]==0.58.0",
+    "websockets==17.4",
 ]
+
+# Without this, the Linux version brings several gigabytes for graphics cards.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [build-system]
 requires = ["hatchling==1.33.0"]
@@ -31,7 +45,7 @@ packages = ["src/quantdesk"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests/integration"]
+pythonpath = ["tests/integration", "tests/fixtures", "tests/contract"]
 addopts = "--strict-markers --strict-config --import-mode=importlib"
 filterwarnings = ["error"]
 anyio_mode = "auto"
@@ -44,14 +58,21 @@ target-version = "py313"
 select = ["E", "F", "W", "I", "B", "UP", "S", "DTZ", "BLE", "TRY", "SIM", "RUF"]
 ignore = ["TRY003"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["quantdesk"]   # otherwise the order depends on which files already exist
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "TRY301"]
 
 [tool.mypy]
 strict = true
 files = ["src", "tests", "migrations"]
-mypy_path = "src:tests/integration"
+mypy_path = "src:tests/integration:tests/fixtures:tests/contract"
 explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["pyarrow.*", "sklearn.*"]
+ignore_missing_imports = true   # they have no type information
 
 [dependency-groups]
 dev = [

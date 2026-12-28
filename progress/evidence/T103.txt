@@ -1,0 +1,48 @@
+T103, full evidence run. Date: 2026-12-28T02:58Z
+
+Backend tests (unit, non-ML):       1981 passed, 2 skipped
+Backend tests (ML, integration, scenario): 707 passed, 1 failed
+  FAILED: test_server.py::test_a_server_comes_back_on_a_clean_computer
+  Cause: Alpine TLS error in Docker build (network proxy blocks apk upgrade inside container build).
+  This is an infrastructure limitation, not a code regression.
+Backend total:                       2688 passed, 1 failed (infra), 2 skipped
+
+Frontend lint:   passed (no warnings)
+Frontend build:  passed
+
+Browser tests (Playwright, Chromium): 100 passed
+
+Drill tests (tests/scenario/test_drills.py): 21 passed
+  F01 reply lost becomes unknown then found ................. PASSED
+  F02 the same fill is counted once ......................... PASSED
+  F03 fill before acceptance gives the right position ....... PASSED
+  F04 stop between save and send gives one or none .......... PASSED
+  F05 stale prices block new entries ........................ PASSED
+  F06 a spread beyond the leg limit is refused .............. PASSED
+  F07 reconnect reconcile then trade ........................ PASSED
+  F08 no new order and the watchdog cancels ................. PASSED
+  F09 processes pause and recover ........................... PASSED
+  F10 a trade by hand is found and entries pause ............ PASSED
+  F11 assignment records shares and cash correctly .......... PASSED
+  F11 simulated broker settle moves shares .................. PASSED
+  F12 daylight saving sessions are right .................... PASSED
+  F13 no entry beyond the price limits ...................... PASSED
+  F14 a split keeps cost and adjusts quantity ............... PASSED
+  F14 an adjusted option cannot be assigned ................. PASSED
+  F15 kill switch during partial fill ....................... PASSED
+  F16 disk low produces an alert code ....................... PASSED
+  F16 docker logs are limited ............................... PASSED
+  F17 futures are blocked until confirmed ................... PASSED
+  F17 a strategy can exit near expiry ....................... PASSED
+
+Runbooks written:
+  docs/runbooks/drills.md   -- all 17 failure drills with explanation and cross-references
+  docs/runbooks/server.md   -- (from T101)
+  docs/runbooks/backup.md   -- (from T101)
+  docs/runbooks/security.md -- (from T102)
+
+Error log entries: E-013 (option assignment not auto-detected), E-014 (stock split not auto-detected)
+Decision entries: D-326 through D-329
+
+Result: each drill in the test plan has been run and recorded. One infrastructure failure
+(Alpine TLS in Docker build) is not a code regression.
