@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
 /** The API. In the containers Caddy does the same, see infra/Dockerfile.frontend. */
@@ -12,9 +13,13 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 };
 
+/** Only for the release tests: a folder with a made-up certificate, because Safari keeps the login only with HTTPS. */
+const folder = process.env.E2E_CERTIFICATE;
+const safe = folder ? { https: { key: readFileSync(`${folder}/key.pem`), cert: readFileSync(`${folder}/cert.pem`) } } : {};
+
 export default defineConfig({
   plugins: [react()],
   build: { assetsInlineLimit: 0 },
   server: { port: 5173, strictPort: true, proxy },
-  preview: { port: 4173, strictPort: true, proxy, headers },
+  preview: { port: 4173, strictPort: true, proxy, headers, ...safe },
 });

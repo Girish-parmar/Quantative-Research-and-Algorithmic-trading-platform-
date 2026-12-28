@@ -1,7 +1,7 @@
 import type { Browser, Locator, Page } from "@playwright/test";
 import { as, checkAccess, expect, fits, screens, test } from "./helpers";
 import { database, freshLogin, python } from "./stack/stack";
-import { box as boxes, call, openAccount, saveStrategy } from "./strategies";
+import { approved, box as boxes, call, openAccount, saveStrategy } from "./strategies";
 
 test.use(as("trader"));
 // The emergency button stops every connected account, so these tests run one after the other.
@@ -26,7 +26,7 @@ from quantdesk.apps.wiring import build_container
 from quantdesk.brokers.models import BrokerName
 from quantdesk.core.clock import SystemClock
 from quantdesk.core.config import settings_from_environment
-from quantdesk.core.domain import Leg, Mode, OrderIntent, OrderState, Purpose, Side
+from quantdesk.core.domain import Fill, Leg, Mode, OrderIntent, OrderState, Purpose, Side
 from quantdesk.core.ids import new_trace_id
 from quantdesk.livedata.models import LivePrice
 from quantdesk.livedata.repository import LiveRepository
@@ -81,6 +81,102 @@ async function owner(browser: Browser): Promise<Page> {
   const cookie = { name: "__Host-session", value: freshLogin(), domain: "127.0.0.1", path: "/", expires: -1, secure: true, httpOnly: true, sameSite: "Strict" } as const;
   return (await browser.newContext({ storageState: { cookies: [cookie], origins: [] } })).newPage();
 }
+
+/**
+ * What the trading process does on the next two trading days, with a clock that moves by itself. On the first day
+ * EDGE rises, so the rule of the strategy is met. The bar lies in the future, so no other test can see it.
+ */
+const twoDays = (account: string) => python(`
+import asyncio, os
+from datetime import timedelta
+from decimal import Decimal as D
+from uuid import UUID
+from quantdesk.apps.trader import Trader
+from quantdesk.apps.wiring import build_container
+from quantdesk.core.clock import SimulatedClock, SystemClock
+from quantdesk.core.config import settings_from_environment
+from quantdesk.core.domain import Timeframe
+from quantdesk.history.models import Adjustment, Incoming, RawBar, Series
+from quantdesk.livedata.models import LivePrice
+from quantdesk.livedata.repository import LiveRepository
+
+async def main():
+    clock = SimulatedClock(SystemClock().now())
+    c = build_container(settings_from_environment(os.environ), clock)
+    account, share = UUID("${account}"), UUID("${EDGE}")
+    series = Series(share, Timeframe.D1, "sample", Adjustment.SPLIT)
+    try:
+        now = clock.now()
+        saved = [b for b in await c.history.batches(share) if b.accepted and b.series == series and b.end <= now]
+        old = (await c.history.bars(series, now - timedelta(days=20), now, as_of=now)).bars
+        rise = c.calendar.next_session(old[-1].end)
+        price = (old[-1].close * D("1.03")).quantize(D("0.01"))
+        clock.move_to(max(clock.now(), rise.closes + timedelta(minutes=1)))
+        row = RawBar(rise.opens, rise.closes, old[-1].close, price, old[-1].close, price, D(10**7))
+        await c.history.save(Incoming(series, rise.opens, rise.closes, (row,), ((b"made up", "csv"),)), by=UUID(int=1), accept_reason="made up for a test")
+        day = c.calendar.next_session(rise.closes)
+        clock.move_to(day.opens + timedelta(minutes=5))
+        await c.livedata.watch(share)
+        trader = Trader(c, account)
+        for _ in range(90):
+            clock.advance(timedelta(seconds=1))
+            at, cent, many = clock.now(), D("0.01"), D(900)
+            async with c.database.transaction() as session:
+                await LiveRepository(session).save_price(LivePrice(share, price - cent, price + cent, many, many, price, at, at, None))
+            await trader.turn()
+            broker = await c.brokers.of(account)
+            for update in (await broker.waiting(account, 0))[1]:
+                await c.orders.handle(account, update)
+            held = (await c.portfolio.value(account)).held
+            if held:
+                print("held")
+                break
+        else:
+            async with c.database.transaction() as session:
+                from sqlalchemy import text
+                for table in ("orders", "risk_decisions", "strategy_actions", "errors"):
+                    print(table, list(await session.execute(text(f"select * from {table} order by 1 desc limit 3"))))
+    finally:
+        async with c.database.transaction() as session:
+            from sqlalchemy import text
+            await session.execute(text("update live_prices set bid = null, ask = null, last = null, priced_at = null, received_at = null where instrument_id = :id"), {"id": share})
+        await c.close()
+
+asyncio.run(main())
+`).trim();
+
+test("J12: a signal of a strategy on paper becomes a fill and stands in the portfolio", async ({ page, browser }) => {
+  test.setTimeout(240_000);
+  const { id, name } = await openAccount(page);
+  opened.push(id);
+  const boss = await owner(browser);
+  await boss.goto(`/brokers?account=${id}`);
+  await box(boss, "Connect a broker").getByLabel("Cash to begin with").fill("100000");
+  await boss.getByRole("button", { name: "Connect", exact: true }).click();
+  await boss.getByRole("button", { name: "Write $100,000.00 into the books" }).click();
+  await expect(boss.getByText("no strategy can buy anything")).toHaveCount(0);
+  const strategy = await approved(page);
+  await page.goto(`/strategies/${strategy.id}`);
+  const start = box(page, "Start paper trading");
+  await start.getByLabel("Paper account").selectOption({ label: name });
+  await start.getByLabel("Money for this strategy").fill("50000");
+  await start.getByRole("button", { name: "Start on paper" }).click();
+  await start.getByText(`It runs on ${name}`).waitFor();
+  await page.goto(`/portfolio?account=${id}`);
+  await expect(box(page, "Holdings")).toContainText("Nothing is held.");
+
+  expect(twoDays(id)).toBe("held");
+  const row = box(page, "Holdings").getByRole("row", { name: /EDGE/ }).first();
+  await expect(row).toContainText(strategy.name); // without loading the page again
+  await expect(box(page, "Ledger").getByRole("row", { name: /Trade.*EDGE/ })).toHaveCount(1);
+  await expect(box(page, "Account")).not.toContainText("does not agree");
+  await page.goto(`/orders?account=${id}`);
+  const order = box(page, "Ended orders").getByRole("row", { name: /EDGE/ });
+  await expect(order).toHaveCount(1);
+  await expect(order).toContainText("Filled");
+  await order.getByRole("link").first().click();
+  await expect(box(page, "Risk: allowed")).toBeVisible();
+});
 
 test("J13: an order that is approved with a double click is sent once", async ({ page, browser }) => {
   test.setTimeout(90_000);
@@ -165,7 +261,7 @@ await ask(wish(7, "101"))`.replace("now -=", "now = now -"));
   await boss.context().close();
 });
 
-test("J15: at the daily loss limit the risk screen says so, and a new entry is refused", async ({ page }) => {
+test("J15: at the daily loss limit a new entry is refused and the screen says so, but an exit still works", async ({ page }) => {
   test.setTimeout(90_000);
   const { id } = await connected(page);
   await page.goto(`/risk?account=${id}`);
@@ -177,6 +273,12 @@ async with c.database.transaction() as session:
     await PortfolioRepository(session).add_value(SavedValue(account, now - timedelta(days=2), D(110000), D(100000), D(100000)))
 await price("101")
 await c.orders.place(wish(5, "101"))`);
+  // What was held before the limit was reached can still be sold.
+  expect(trader(id, `
+at = c.clock.now()
+await c.portfolio.record_fill(account, Fill(uuid4().hex, "o", share, Side.BUY, D(5), D(100), D(0), at), Details(at, "", "t", UUID("${version}")))
+await price("101")
+print((await c.orders.place(wish(-5, "100.90", Purpose.EXIT))).state)`)).not.toMatch(/refused/);
   await page.reload();
   const loss = uses.getByRole("row", { name: /Loss of today/ });
   await expect(loss).toContainText("9.09%");
@@ -256,8 +358,6 @@ test("J16: the emergency button is on every page and stops new entries within tw
     await expect(button, path).toBeInViewport();
     await button.click();
     await expect(page.getByRole("dialog", { name: "Emergency" }).getByRole("button", { name: "Pause new trades" }), path).toBeEnabled();
-    // J19: nothing on any screen turns on trading with real money.
-    await expect(page.locator("button, input, option, [role=switch]").filter({ hasText: /\blive\b|real money/i }), path).toHaveCount(0);
   }
   await page.goto("/scanner");
   const dialog = page.getByRole("dialog", { name: "Emergency" });

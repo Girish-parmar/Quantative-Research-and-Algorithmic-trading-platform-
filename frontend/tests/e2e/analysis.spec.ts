@@ -76,7 +76,7 @@ test.describe("a wrong symbol", () => {
   });
 });
 
-test("every chart says the time, the delay and the source of its data", async ({ page }) => {
+test("J09: every chart says the time, the delay and the source of its data", async ({ page }) => {
   await readings(page, "EDGE");
   const charts = page.getByRole("figure");
   await expect(charts).toHaveCount(4);
@@ -90,7 +90,7 @@ test("every chart says the time, the delay and the source of its data", async ({
   }
 });
 
-test("a day without numbers is a hole in the line and the word missing in the table", async ({ page }) => {
+test("J09: a day without numbers is a hole in the line and the word missing in the table", async ({ page }) => {
   await readings(page, "EDGE");
   const chart = page.getByRole("figure", { name: "Implied volatility for 30 days" });
   await expect(chart.getByText(/\d+ missing/)).toBeVisible();
@@ -116,7 +116,7 @@ test("today's place in the past year is a part of the days", async ({ page }) =>
   await expect(page.getByText("Implied volatility was lower on 87% of the last 252 days. Lowest 16.00%, median 24.00%, highest 40.00%.")).toBeVisible();
 });
 
-test("a symbol without options data says so and shows no zero", async ({ page }) => {
+test("J09: a symbol without options data says so and shows no zero", async ({ page }) => {
   await readings(page, "WILD");
   await expect(page.getByRole("figure", { name: "Implied volatility for 30 days" }).getByText("There are no numbers to draw.")).toBeVisible();
   const table = page.getByRole("region", { name: "Open interest readings" });

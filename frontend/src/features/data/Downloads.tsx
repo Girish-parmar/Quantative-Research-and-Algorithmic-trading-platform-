@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
 import { api, ok, type Schemas } from "../../shared/api";
-import { day, number } from "../../shared/format";
+import { day, marketDay, number } from "../../shared/format";
 import { Select } from "../../shared/inputs";
 import { Loaded } from "../../shared/Loaded";
 import { TIMEFRAMES } from "../../shared/PriceChoice";
@@ -15,7 +15,6 @@ import { instrumentsOf, useSymbols } from "../../shared/useSymbols";
 type Download = Schemas["DownloadView"];
 const STATES: Record<Download["state"], string> = { active: "Running", stopped: "Stopped", failed: "Failed", done: "Finished" };
 const SOURCES = [["sample", "Made-up prices (DEMO1 to DEMO5)"], ["alpaca", "Alpaca"], ["ibkr", "Interactive Brokers"]] as const;
-const before = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 
 export function Downloads({ symbol, mayAdd }: { symbol: string; mayAdd: boolean }) {
   const downloads = useData(["data", "downloads"], () => ok(api.GET("/api/v1/data/downloads")), { refetchInterval: 15_000 });
@@ -55,8 +54,8 @@ function Ask({ symbol }: { symbol: string }) {
   const queries = useQueryClient();
   const key = useKey();
   const { source } = usePrices();
-  const [yesterday] = useState(() => before(1));
-  const [data, setData] = useState(() => ({ symbol, source, timeframe: "1d", first: before(3 * 365), last: before(1), accept_reason: "" }));
+  const [yesterday] = useState(() => marketDay(1));
+  const [data, setData] = useState(() => ({ symbol, source, timeframe: "1d", first: marketDay(3 * 365), last: marketDay(1), accept_reason: "" }));
   const set = (name: keyof typeof data) => (value: string) => { setData({ ...data, [name]: value }); };
   const ask = useAction(async () => {
     const [instrument_id = ""] = await instrumentsOf([data.symbol.trim().toUpperCase()]);

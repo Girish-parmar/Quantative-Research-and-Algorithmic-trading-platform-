@@ -13,6 +13,14 @@ export const MARKET = "America/New_York";
 export const marketTime = (value: string): string =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: MARKET, dateStyle: "short", timeStyle: "medium" }).format(new Date(value));
 
+/** The calendar day at the stock market now, or some days before it. In the evening it is already tomorrow in UTC. */
+export const marketDay = (back = 0, now = Date.now()): string => {
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: MARKET, dateStyle: "short" }).format(now);
+  return daysBefore(today, back);
+};
+
+export const daysBefore = (day: string, back: number): string => new Date(Date.parse(day) - back * 86_400_000).toISOString().slice(0, 10);
+
 /** A stored period begins and ends at midnight UTC. In the trading hours of New York the day is the same. */
 export const day = (value: string): string =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "2-digit", month: "short", year: "numeric" }).format(new Date(value));

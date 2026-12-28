@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, ok, type Schemas } from "../../shared/api";
-import { number, percent } from "../../shared/format";
+import { daysBefore, marketDay, number, percent } from "../../shared/format";
 import { Check, NumberField, Select } from "../../shared/inputs";
 import { Loaded } from "../../shared/Loaded";
 import { go, Link, useSearch } from "../../shared/router";
@@ -39,9 +39,6 @@ export default function ResearchScreen() {
 type Period = Schemas["PeriodView"] | null;
 const usePeriod = (id: string) => useData(["research", "period", id], () => ok(api.GET("/api/v1/validations/final-period/{version_id}", { params: { path: { version_id: id } } })));
 
-const DAY = 86_400_000;
-const day = (time: number) => new Date(time).toISOString().slice(0, 10);
-
 function Order({ version, given }: { version: Schemas["VersionView"]; given: string | null }) {
   const mayTest = useMay("research");
   const period = usePeriod(version.id);
@@ -73,10 +70,10 @@ const read = (given: string | null): Values => {
 function Form({ version, period, given }: { version: Schemas["VersionView"]; period: Period; given: string | null }) {
   const parameters = parametersOf(version.document);
   const names = Object.keys(parameters);
-  const [today] = useState(() => day(Date.now() - 366 * DAY));
-  const latest = period ? day(Date.parse(period.first_day) - DAY) : today;
+  const [today] = useState(() => marketDay(366));
+  const latest = period ? daysBefore(period.first_day, 1) : today;
   const [what, setWhat] = useState("event");
-  const [start, setStart] = useState(() => day(Date.parse(latest) - 730 * DAY));
+  const [start, setStart] = useState(() => daysBefore(latest, 730));
   const [end, setEnd] = useState(latest);
   const [cash, setCash] = useState<number | null>(100_000);
   const [values, setValues] = useState<Values>(() => ({ ...usual(parameters), ...read(given) }));

@@ -1,5 +1,5 @@
 import type { WebSocketRoute } from "@playwright/test";
-import { as, checkAccess, expect, fits, screens, test } from "./helpers";
+import { as, checkAccess, expect, fits, menu, screens, test } from "./helpers";
 
 test.use(as("owner"));
 const LOST = "Connection lost";
@@ -109,6 +109,58 @@ test.describe("when something is wrong", () => {
     await expect.poll(() => asked).toContain("/api/v1/auth/session");
   });
 
+  test("after an ended session and a new login, changes are loaded again", async ({ page }) => {
+    let socket: WebSocketRoute | undefined;
+    let away = false;
+    let number = 0;
+    await page.routeWebSocket("**/api/v1/updates", (made) => { socket = made; made.send(JSON.stringify({ number: ++number, topics: [] })); });
+    await page.route("**/api/v1/auth/session", async (route) => {
+      const real = await route.fetch();
+      await route.fulfill({ response: real, json: { ...(await real.json() as object), ...(away ? { person: null } : {}) } });
+    });
+    await page.route("**/api/v1/auth/login", async (route) => { away = false; await route.fulfill({ json: {} }); });
+    await page.goto("/");
+    await expect(page.getByRole("status", { name: "Connection" })).toHaveText(/Connected/);
+    away = true;
+    // Changes arrive without a pause, so one is always waiting to be loaded when the session ends.
+    const flood = setInterval(() => { socket?.send(JSON.stringify({ number: ++number, topics: ["orders", "session"] })); }, 5);
+    await expect(page.getByText("Your session has ended")).toBeVisible();
+    clearInterval(flood);
+    await page.getByLabel("Name").fill("Somebody");
+    await page.getByLabel("Password").fill("a password");
+    await page.getByLabel("Code from the phone").fill("123456");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("status", { name: "Connection" })).toHaveText(/Connected/);
+    await expect(page.getByText("Loading")).toHaveCount(0);
+    const asked = page.waitForRequest("**/api/v1/notifications?*", { timeout: 3_000 });
+    socket?.send(JSON.stringify({ number: ++number, topics: ["alerts"] }));
+    await asked;
+  });
+
+  test("changes that never stop do not keep the answers away", async ({ page }) => {
+    let socket: WebSocketRoute | undefined;
+    let number = 0;
+    let made = 0;
+    await page.routeWebSocket("**/api/v1/updates", (one) => { socket = one; one.send(JSON.stringify({ number: ++number, topics: [] })); });
+    // A slow answer, as from an account with many holdings.
+    await page.route("**/api/v1/notifications?*", async (route) => {
+      const alert = { id: crypto.randomUUID(), severity: "high", code: "DATA_STALE", title: "Slow", body: `Answer ${String(++made)}`, trace_id: null, created_at: new Date().toISOString(), accepted_at: null };
+      await new Promise((done) => { setTimeout(done, 700); });
+      await route.fulfill({ json: [alert] }).catch(() => undefined);
+    });
+    await page.goto("/");
+    const text = page.getByText(/Answer \d+/).first();
+    await expect(text).toBeVisible();
+    const seen = new Set<string>();
+    const flood = setInterval(() => { socket?.send(JSON.stringify({ number: ++number, topics: ["alerts"] })); }, 100);
+    for (let turn = 0; turn < 25; turn += 1) {
+      await page.waitForTimeout(200);
+      seen.add(await text.innerText());
+    }
+    clearInterval(flood);
+    expect(seen.size).toBeGreaterThan(3);
+  });
+
   test("a failed request shows its message, what to do and its trace ID", async ({ page }) => {
     const body = { code: "SYSTEM_UNAVAILABLE", message: "The store is closed.", action: "Try again soon.", trace_id: "01JTRACE", retryable: true };
     await page.route("**/api/v1/notifications?*", (route) => route.fulfill({ status: 503, json: body }));
@@ -127,6 +179,7 @@ test.describe("when something is wrong", () => {
     await expect(page.getByRole("alert")).toContainText("cannot be reached");
     await page.unroute("**/api/v1/**");
     await page.getByRole("button", { name: "Try again" }).click();
+    await menu(page);
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
   });
 
@@ -134,7 +187,7 @@ test.describe("when something is wrong", () => {
     await page.route("**/api/v1/notifications?*", (route) => route.fulfill({ status: 200, json: { display_name: { wrong: "shape" } } }));
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "This screen has a problem" })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Screens" })).toBeVisible();
+    await menu(page);
     await expect(page.getByText("Paper trading only")).toBeVisible();
   });
 });
@@ -148,7 +201,9 @@ test("an unknown address says so", async ({ page }) => {
 
 test("the back button and the keyboard work", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("navigation", { name: "Screens" })).toBeVisible();
+  await menu(page);
+  await page.reload(); // the keyboard begins at the top again
+  await expect(page.getByRole("navigation", { name: "Screens", includeHidden: true })).toBeAttached();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to the content" })).toBeFocused();
   await page.goto("/does/not/exist");

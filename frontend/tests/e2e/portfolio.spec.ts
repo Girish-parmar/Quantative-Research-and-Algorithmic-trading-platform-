@@ -61,7 +61,7 @@ async function fromLedger(page: Page, account: string): Promise<Record<string, n
 
 const cells = async (where: Locator, name: string) => where.getByRole("row", { name: new RegExp(`^${name}`) }).getByRole("cell").allInnerTexts();
 
-test("every total is the sum of the lines of the ledger, and a missing price is not a number", async ({ page }) => {
+test("J20: every total is the sum of the lines of the ledger, and a missing price is not a number", async ({ page }) => {
   test.setTimeout(90_000);
   const { id } = await openAccount(page);
   await expect(page.getByText("The ledger has no line yet, so every total is zero.")).toBeVisible();

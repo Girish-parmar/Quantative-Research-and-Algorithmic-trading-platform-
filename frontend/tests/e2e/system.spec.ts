@@ -1,8 +1,11 @@
-import { readFileSync } from "node:fs";
-import type { Page } from "@playwright/test";
+import { text } from "node:stream/consumers";
+import type { Download, Page } from "@playwright/test";
 import { as, checkAccess, expect, fits, test } from "./helpers";
 import { freshLogin, oldLogin, ownerSecret, phoneCode, python } from "./stack/stack";
 import { box, call, openAccount } from "./strategies";
+
+/** What was saved, also when the browser runs in another container. */
+const read = async (saved: Promise<Download>) => text(await (await saved).createReadStream());
 
 const mark = () => Date.now().toString(36);
 
@@ -94,7 +97,7 @@ asyncio.run(main())
       await expect(page.getByText("This account has no broker")).toBeVisible();
     });
 
-    test("a share is added by hand, prices come from my own file, and mistakes in it are named", async ({ page }) => {
+    test("J04: a share is added by hand, prices come from my own file, and mistakes in it are named", async ({ page }) => {
       const symbol = `Z${Array.from({ length: 4 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZ".charAt(Math.random() * 26)).join("")}`;
       await page.goto("/data?symbol=EMPTY");
       await expect(box(page, "Stored prices and their quality").first()).toContainText("No prices are stored");
@@ -135,7 +138,7 @@ asyncio.run(main())
 
       const waits = page.waitForEvent("download");
       await stored.getByRole("button", { name: "Save as CSV" }).first().click();
-      const saved = readFileSync(await (await waits).path(), "utf8").trim().split("\n");
+      const saved = (await read(waits)).trim().split("\n");
       expect(saved).toHaveLength(3);
       expect(saved[0]).toBe(lines[0]);
       expect(saved[1]?.split(",").map((value, place) => (place ? Number(value) : value))).toEqual(["2026-11-02", 10, 11, 9, 10.5, 1000]);
@@ -147,7 +150,7 @@ asyncio.run(main())
       await expect(form).toContainText("1 bars are saved");
       const again = page.waitForEvent("download");
       await stored.getByRole("row", { name: /1h/ }).getByRole("button", { name: "Save as CSV" }).click();
-      expect(readFileSync(await (await again).path(), "utf8")).toContain("\n2026-11-02 09:30:00,");
+      expect(await read(again)).toContain("\n2026-11-02 09:30:00,");
     });
   });
 

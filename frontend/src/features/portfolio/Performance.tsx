@@ -9,6 +9,7 @@ import { useData } from "../../shared/useData";
 import { useDisplay } from "../../shared/useDisplay";
 import { useSymbols } from "../../shared/useSymbols";
 import { plain, range, Result, sentences, share, STRENGTH } from "../research/parts";
+import { usePerformance } from "./accounts";
 import { useAttempts, useVersionNames } from "./versions";
 
 type Report = Schemas["quantdesk__performance__api__ReportView"];
@@ -17,8 +18,7 @@ export const amount = (value: string | null | undefined) => (value === null || v
 
 export function Performance({ id }: { id: string }) {
   const [chosen, setChosen] = useState("");
-  const query = chosen ? { strategy_version_id: chosen } : {};
-  const report = useData(["portfolio", "performance", id, chosen], () => ok(api.GET("/api/v1/performance/{account_id}", { params: { path: { account_id: id }, query } })));
+  const report = usePerformance(id, chosen);
   return <Loaded from={report}>{(found) => <Found report={found} chosen={chosen} choose={setChosen} />}</Loaded>;
 }
 

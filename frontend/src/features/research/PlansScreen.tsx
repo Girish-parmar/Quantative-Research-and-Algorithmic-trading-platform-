@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, ok, type Schemas } from "../../shared/api";
+import { marketDay } from "../../shared/format";
 import { NumberField } from "../../shared/inputs";
 import { Loaded } from "../../shared/Loaded";
 import { go, Link, useSearch } from "../../shared/router";
@@ -58,13 +59,11 @@ function Found({ plan }: { plan: Plan }) {
   );
 }
 
-const DAY = 86_400_000;
-const day = (back: number) => new Date(Date.now() - back * DAY).toISOString().slice(0, 10);
 
 function NewPlan() {
   const [symbols, setSymbols] = useState("");
   const { source } = usePrices();
-  const [data, setData] = useState({ start: day(730), end: day(1), source });
+  const [data, setData] = useState({ start: marketDay(730), end: marketDay(1), source });
   const [total, setTotal] = useState<number | null>(null);
   const [rate, setRate] = useState<number | null>(0.0005);
   const key = useKey();
@@ -80,7 +79,7 @@ function NewPlan() {
       <div className="row">
         <TextField label="Symbols" hint="At least two, with commas between them." value={symbols} onChange={setSymbols} autoComplete="off" />
         <TextField type="date" label="First day" value={data.start} onChange={(start) => { setData({ ...data, start }); }} />
-        <TextField type="date" label="Last day" value={data.end} max={day(1)} onChange={(end) => { setData({ ...data, end }); }} />
+        <TextField type="date" label="Last day" value={data.end} max={marketDay(1)} onChange={(end) => { setData({ ...data, end }); }} />
         <TextField label="Source of the prices" value={data.source} onChange={(source) => { setData({ ...data, source }); }} />
         <NumberField label="Most money to use" hint="0.5 is one half. Empty uses your risk limits, and it can only be less than they allow." required={false} min={0} max={1} value={total} onChange={setTotal} />
         <NumberField label="Costs of a trade" hint="0.0005 is 0.05%." min={0} max={0.1} value={rate} onChange={setRate} />

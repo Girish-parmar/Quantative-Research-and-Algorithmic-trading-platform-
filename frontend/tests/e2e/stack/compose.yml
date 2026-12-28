@@ -1,6 +1,6 @@
 # Added to infra/docker-compose.yml for browser tests only. Everything in it is temporary.
 x-test: &test
-  QUANTDESK__API__ALLOWED_ORIGINS: "http://127.0.0.1:4173"
+  QUANTDESK__API__ALLOWED_ORIGINS: "http://127.0.0.1:4173,https://127.0.0.1:4174"
   QUANTDESK__API__REQUESTS_PER_MINUTE: "6000"
   QUANTDESK__SECURITY__LOGINS_PER_MINUTE: "60"
   QUANTDESK__SECURITY__MAX_PEOPLE: "20"

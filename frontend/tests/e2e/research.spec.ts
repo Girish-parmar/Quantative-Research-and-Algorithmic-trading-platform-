@@ -29,7 +29,7 @@ async function hasFacts(result: Locator): Promise<void> {
   await expect(facts.locator("div").filter({ hasText: "Attempts so far" })).toContainText(/\d/);
 }
 
-test("a backtest shows costs, trades and attempts beside its result and can be used as proof", async ({ page }) => {
+test("J10: a backtest shows costs, trades and attempts beside its result and can be used as proof", async ({ page }) => {
   const id = await strategy(page, "Held", "EDGE");
   await expect(page.getByText("There is no test yet.")).toBeVisible();
   await start(page, "Whole backtest");
@@ -64,7 +64,7 @@ test("a first look says that it has no costs and is no proof", async ({ page }) 
   await expect(result.getByRole("button", { name: /proof/ })).toHaveCount(0);
 });
 
-test("every setting of a search shows its costs and trades, and the attempts are counted", async ({ page }) => {
+test("J11: every setting of a search shows its costs and trades, and the attempts are counted", async ({ page }) => {
   const id = await strategy(page, "Searched", "WILD");
   await page.getByLabel("What", { exact: true }).selectOption({ label: "Search for settings" });
   await page.getByLabel("Way").selectOption({ label: "Every setting" });
@@ -83,7 +83,7 @@ test("every setting of a search shows its costs and trades, and the attempts are
 
 test.describe("the final test", () => {
   test.use({ mayFail: true });
-  test("can be made once, and a second one is refused", async ({ page }) => {
+  test("J11: can be made once, and a second one is refused", async ({ page }) => {
     const id = await strategy(page, "Planted", "EDGE");
     await start(page, "Check all pass marks");
     const verdict = box(page, "Verdict");
@@ -168,5 +168,22 @@ test.describe("a viewer", () => {
       await expect(page.locator("#content h1")).toBeVisible();
       await expect(page.getByRole("button", { name: /Start|Compare|Retire/ })).toHaveCount(0);
     }
+  });
+});
+
+test.describe("late in the evening in New York", () => {
+  test.use({ mayFail: true }); // the page's clock is wrong on purpose, so the server may refuse something
+
+  test("a day on the screen is the day of the stock market, not tomorrow", async ({ page }) => {
+    await strategy(page, "Evening", "EDGE");
+    await page.clock.setFixedTime("2026-03-03T02:00:00Z"); // still Monday evening, 2 March, in New York
+    await page.reload();
+    await expect(page.getByLabel("Last day")).toHaveValue("2025-03-01");
+    await page.goto("/models");
+    await expect(page.getByLabel("Last day")).toHaveAttribute("max", "2025-03-01");
+    await page.goto("/plans");
+    await expect(page.getByLabel("Last day")).toHaveAttribute("max", "2026-03-01");
+    await page.goto("/data");
+    await expect(page.getByLabel("Last day")).toHaveAttribute("max", "2026-03-01");
   });
 });

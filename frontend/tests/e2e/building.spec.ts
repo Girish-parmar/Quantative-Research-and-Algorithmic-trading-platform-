@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { as, expect, test } from "./helpers";
+import { as, expect, menu, test } from "./helpers";
 import { ADDRESS } from "./stack/stack";
 
 test.use(as("trader"));
@@ -39,7 +39,7 @@ async function save(page: Page): Promise<string> {
 const documentOf = async (page: Page, id: string) =>
   page.evaluate(async (path) => ((await (await fetch(path)).json()) as { document: unknown }).document, `/api/v1/strategies/versions/${id}`);
 
-test("a strategy with entry, adjustment and exit is built on the screen and reopens the same", async ({ page }) => {
+test("J06: a strategy with entry, adjustment and exit is built on the screen and reopens the same", async ({ page }) => {
   const name = fresh("Screen made");
   await general(page, name);
   await page.getByLabel("Name of a new parameter").fill("fast");
@@ -150,6 +150,7 @@ test("an approved step needs a reason, and unsaved changes are not lost silently
   await expect(page.getByText("Retired. It is not used any more.")).toBeVisible();
 
   await page.getByLabel("Most entries in a day").fill("3");
+  await menu(page);
   page.once("dialog", (dialog) => void dialog.dismiss());
   await page.getByRole("link", { name: "Strategies", exact: true }).click();
   await expect(page.getByLabel("Most entries in a day")).toHaveValue("3");
@@ -187,7 +188,7 @@ test.describe("mistakes", () => {
     await expect(condition.getByRole("alert")).toContainText("Not known: NOPE.");
   });
 
-  test("a value outside of its range is said beside the field and is not saved", async ({ page }) => {
+  test("J07: a value outside of its range is said beside the field and is not saved", async ({ page }) => {
     await general(page, fresh("Range"));
     await page.getByLabel("Name of a new parameter").fill("limit");
     await page.getByRole("button", { name: "Add the parameter" }).click();
@@ -212,7 +213,7 @@ test.describe("mistakes", () => {
     await expect(page.getByRole("cell", { name: "limit = 31" })).toBeVisible();
   });
 
-  test("code that looks into the future is refused", async ({ browser }) => {
+  test("J05: code that looks into the future is refused", async ({ browser }) => {
     const context = await browser.newContext(as("owner"));
     const page = await context.newPage();
     await page.goto("/indicators");
@@ -225,7 +226,7 @@ test.describe("mistakes", () => {
   });
 });
 
-test("an indicator is shown on stored prices, and empty places stay empty", async ({ page }) => {
+test("J05: an indicator is shown on stored prices, and empty places stay empty", async ({ page }) => {
   await page.goto("/indicators");
   const preview = box(page, "Preview");
   await preview.getByLabel("Indicator").selectOption({ label: "Simple moving average" });

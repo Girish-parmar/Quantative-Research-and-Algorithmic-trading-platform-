@@ -9,7 +9,7 @@ import { Button, Panel, ProblemNote, Screen, TextField, useAction } from "../../
 import { useData } from "../../shared/useData";
 import { useDisplay } from "../../shared/useDisplay";
 import { useMay } from "../auth/session";
-import { useTotals, WithAccount } from "../portfolio/accounts";
+import { usePerformance, useTotals, WithAccount } from "../portfolio/accounts";
 import { amount, Attempts } from "../portfolio/Performance";
 import { Summary } from "../portfolio/PortfolioScreen";
 import { Agreement } from "../portfolio/TotalsPanel";
@@ -49,7 +49,7 @@ function Running({ id }: { id: string }) {
   const mayTrade = useMay("trade");
   const [reason, setReason] = useState("");
   const all = useData(["strategies", "deployments", id], () => ok(api.GET("/api/v1/strategies/deployments", { params: { query: { account_id: id } } })));
-  const report = useData(["portfolio", "performance", id, ""], () => ok(api.GET("/api/v1/performance/{account_id}", { params: { path: { account_id: id } } })));
+  const report = usePerformance(id);
   const nameOf = useVersionNames((all.data ?? []).map((item) => item.version_id));
   const move = useAction(async (item: Deployment, stage: Wanted) => {
     await ok(api.POST("/api/v1/strategies/deployments/{deployment_id}/stage", { params: { path: { deployment_id: item.id } }, body: { stage, reason } }));

@@ -344,3 +344,20 @@ async def test_the_proof_adds_up_every_line_again(
     assert (found["lines"], D(found["books"]["cash"])) == (3, D(8838))
     (wrong,) = found["differences"]
     assert (wrong["instrument_id"], D(wrong["saved"]), D(wrong["ledger"])) == (str(share), D(61), D(60))
+
+
+async def test_the_value_of_many_holdings_needs_one_question_for_their_names(
+    container: Container, account: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a question for each holding, 500 of them took a second. The screen asks again as prices move."""
+    names = ("AAA", "BBB", "CCC")
+    for place, name in enumerate(names):
+        await container.portfolio.record_fill(
+            account, fill(await add_share(container, name), 1, "20", f"many{place}"), details()
+        )
+
+    async def one_by_one(*_: object) -> None:
+        raise AssertionError("asked for one instrument by itself")
+
+    monkeypatch.setattr(container.instruments, "get", one_by_one)
+    assert sorted(item.symbol for item in (await container.portfolio.value(account)).held) == sorted(names)

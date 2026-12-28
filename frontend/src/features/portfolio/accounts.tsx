@@ -58,4 +58,7 @@ async function readTotals(account_id: string): Promise<Totals> {
     if (agrees || left === 0) return { value, proof, rows, agrees };
   }
 }
-export const useTotals = (id: string) => useData(["portfolio", "totals", id], () => readTotals(id));
+const MOVING = { meta: { also: ["prices"] } } as const; // both contain the open profit
+export const useTotals = (id: string) => useData(["portfolio", "totals", id], () => readTotals(id), MOVING);
+export const usePerformance = (id: string, version = "") => useData(["portfolio", "performance", id, version], () =>
+  ok(api.GET("/api/v1/performance/{account_id}", { params: { path: { account_id: id }, query: version ? { strategy_version_id: version } : {} } })), MOVING);

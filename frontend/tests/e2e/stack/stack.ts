@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -40,16 +40,27 @@ function environment(): Record<string, string> {
   return JSON.parse(readFileSync(SAVED, "utf8")) as Record<string, string>;
 }
 
-export function compose(words: string[], input = ""): string {
+function command(words: string[]) {
   const files = [join(ROOT, "infra/docker-compose.yml"), join(HERE, "compose.yml")];
   if (process.env.E2E_COMPOSE) files.push(process.env.E2E_COMPOSE);
   const base = ["compose", "--project-name", "quantdesk-e2e", ...files.flatMap((file) => ["--file", file])];
-  const settings = { env: { ...process.env, ...environment() }, input, maxBuffer: 1e8 };
-  return execFileSync("docker", [...base, ...words], { ...settings, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+  return { words: [...base, ...words], settings: { env: { ...process.env, ...environment() }, maxBuffer: 1e8, encoding: "utf8" } } as const;
+}
+
+export function compose(words: string[], input = ""): string {
+  const { words: all, settings } = command(words);
+  return execFileSync("docker", all, { ...settings, input, stdio: ["pipe", "pipe", "pipe"] });
 }
 
 /** Runs a Python program inside the API container. */
 export const python = (program: string) => compose(["exec", "-T", "api", "python", "-"], program);
+
+/** The same, while the test goes on. */
+export const pythonAside = (program: string) => new Promise<string>((done, fail) => {
+  const { words, settings } = command(["exec", "-T", "api", "python", "-"]);
+  const running = execFile("docker", words, settings, (error, output) => { if (error) fail(new Error(error.message)); else done(output); });
+  running.stdin?.end(program);
+});
 
 /** Changes the database as its owner. The application itself may not do these things. */
 export const database = (words: string) => compose(["exec", "-T", "postgres", "sh", "-c", 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'], words);

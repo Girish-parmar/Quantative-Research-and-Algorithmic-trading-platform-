@@ -72,9 +72,9 @@ export function Summary({ value, children }: { value: Value; children?: ReactNod
 
 function Held({ value }: { value: Value }) {
   const nameOf = useVersionNames(value.held.flatMap((item) => item.strategy_version_id ?? []));
-  const symbol = useSymbols(value.greeks.map((item) => item.underlying_id));
   // A share only has a delta. This table is for what an option adds.
   const moving = value.greeks.filter((item) => item.gamma === null || Number(item.gamma) !== 0);
+  const symbol = useSymbols(moving.map((item) => item.underlying_id));
   const greek = (part: string | null) => (part === null ? "missing" : number(part, 2));
   return (
     <Panel title="Holdings">
@@ -131,7 +131,7 @@ function OpenAccount() {
   const open = useAction(async () => {
     const made = await ok(api.POST("/api/v1/portfolio", { body: { name } }));
     setName("");
-    await queries.invalidateQueries({ queryKey: ["portfolio"] });
+    await queries.invalidateQueries({ queryKey: ["portfolio", "accounts"] });
     go(`/portfolio?account=${made.id}`);
   });
   return (

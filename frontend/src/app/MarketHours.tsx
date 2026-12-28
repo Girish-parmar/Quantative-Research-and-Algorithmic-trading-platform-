@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ok } from "../shared/api";
-import { MARKET } from "../shared/format";
+import { daysBefore, MARKET, marketDay } from "../shared/format";
 import { useData } from "../shared/useData";
 
 const DAY = 86_400_000;
@@ -14,8 +14,8 @@ export function MarketHours() {
     const timer = setInterval(() => { setNow(Date.now()); }, 10_000);
     return () => { clearInterval(timer); };
   }, []);
-  const start = new Date(now).toISOString().slice(0, 10);
-  const end = new Date(now + 10 * DAY).toISOString().slice(0, 10); // longer than any holiday
+  const start = marketDay(0, now);
+  const end = daysBefore(start, -10); // longer than any holiday
   const days = useData(["data", "calendar", start], () => ok(api.GET("/api/v1/events/calendar", { params: { query: { start, end } } })), { staleTime: DAY });
   const next = days.data?.find((day) => now < Date.parse(day.closes));
   if (!next) return null;

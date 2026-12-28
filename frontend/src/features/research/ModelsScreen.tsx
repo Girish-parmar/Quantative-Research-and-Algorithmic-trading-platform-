@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, ok, type Schemas } from "../../shared/api";
+import { marketDay } from "../../shared/format";
 import { Check, NumberField, Select } from "../../shared/inputs";
 import { Loaded } from "../../shared/Loaded";
 import { go, Link } from "../../shared/router";
@@ -66,8 +67,6 @@ function Saved() {
   );
 }
 
-const DAY = 86_400_000;
-const day = (back: number) => new Date(Date.now() - back * DAY).toISOString().slice(0, 10);
 const KINDS = [["return", "Change of the price"], ["historical_volatility", "Historical volatility"], ["implied_volatility", "Implied volatility"], ["days_to_earnings", "Days to earnings"], ["indicator", "Indicator"]] as const;
 const START: readonly Feature[] = [1, 5, 20].map((bars) => ({ name: `return_${String(bars)}`, kind: "return", bars, lag: 0, indicator: "", output: "value", parameters: {} }));
 const nameOf = (item: Feature) => [item.kind === "indicator" ? item.indicator : item.kind, item.bars, ...(item.lag ? ["lag", item.lag] : [])].join("_");
@@ -76,7 +75,7 @@ function Learn() {
   const indicators = useData(["building", "indicators"], () => ok(api.GET("/api/v1/indicators")));
   const [symbols, setSymbols] = useState("");
   const { source } = usePrices();
-  const [data, setData] = useState({ start: day(366 + 730), end: day(366), source });
+  const [data, setData] = useState({ start: marketDay(366 + 730), end: marketDay(366), source });
   const [features, setFeatures] = useState(START);
   const [methods, setMethods] = useState<readonly Method[]>(["logistic", "forest", "boosting"]);
   const [bars, setBars] = useState<number | null>(5);
@@ -95,7 +94,7 @@ function Learn() {
       <div className="row">
         <TextField label="Symbols" hint="Separate them with commas." value={symbols} onChange={setSymbols} autoComplete="off" />
         <TextField type="date" label="First day" value={data.start} onChange={(start) => { setData({ ...data, start }); }} />
-        <TextField type="date" label="Last day" hint={`At most ${day(366)}. The last year is kept for final tests.`} max={day(366)} value={data.end} onChange={(end) => { setData({ ...data, end }); }} />
+        <TextField type="date" label="Last day" hint={`At most ${marketDay(366)}. The last year is kept for final tests.`} max={marketDay(366)} value={data.end} onChange={(end) => { setData({ ...data, end }); }} />
         <TextField label="Source of the prices" value={data.source} onChange={(source) => { setData({ ...data, source }); }} />
         <NumberField label="Will it rise in so many days?" min={1} max={60} step={1} value={bars} onChange={setBars} />
         <NumberField label="Parts of the time" hint="It learns on the past and is asked about the part after it." min={2} max={10} step={1} value={parts} onChange={setParts} />

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type SubmitEvent, useState } from "react";
 import { api, ok, type Schemas } from "../../shared/api";
-import { moment } from "../../shared/format";
+import { marketDay, moment } from "../../shared/format";
 import { Select } from "../../shared/inputs";
 import { Loaded } from "../../shared/Loaded";
 import { go } from "../../shared/router";
@@ -22,7 +22,7 @@ const DAY = 86_400_000;
 
 export function Events({ symbol, mayAdd }: { symbol: string; mayAdd: boolean }) {
   const { time } = useDisplay();
-  const [today] = useState(() => new Date().toISOString().slice(0, 10));
+  const [today] = useState(() => marketDay());
   const events = useData(["data", "events", today, symbol], async () => {
     // An unknown symbol says so above. Here the events of the whole market remain.
     const instrument_id = symbol ? (await instrumentsOf([symbol]).catch(() => []))[0] : undefined;

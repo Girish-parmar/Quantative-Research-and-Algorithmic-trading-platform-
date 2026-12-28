@@ -1,7 +1,8 @@
 import { python } from "./stack";
 
 /**
- * Made-up prices of three shares until yesterday. EDGE has a planted pattern, so that a strategy finds something.
+ * Made-up prices of four shares until yesterday. EDGE has a planted pattern, so that a strategy finds something.
+ * MILD has a weaker one, that a model can learn. With the one of EDGE a model would refuse to learn.
  * EDGE also has options, with some days that are missing. EMPTY has no prices at all.
  */
 const PRICES = `
@@ -62,14 +63,14 @@ async def main():
     now = c.clock.now()
     days = [d for d in c.calendar.sessions(now - timedelta(days=1280), now) if d.closes < now]
     try:
-        for n, name in enumerate(["EDGE", "CALM", "WILD"]):
+        for n, name in enumerate(["EDGE", "CALM", "WILD", "MILD"]):
             key = UUID(int=0xACBE00 + n)
             since = datetime(2020, 1, 1, tzinfo=UTC)
             await c.instruments.add(Instrument(key, Kind.SHARE, name, "NYSE", "USD", D(1), D("0.01"), since), {})
-            noise = np.random.default_rng(11 + n).normal(0, 0.007 * (n + 1), len(days))
+            noise = np.random.default_rng(11 + n).normal(0, 0.007 * min(n + 1, 3), len(days))
             price, change, before, rows = 100.0, 0.0, 100.0, []
             for day, step in zip(days, noise):
-                change = (0.75 * change if n == 0 else 0) + float(step)
+                change = {0: 0.75, 3: 0.45}.get(n, 0) * change + float(step)
                 price *= 1 + change
                 prices = (before, max(before, price) * 1.003, min(before, price) * 0.997, price)
                 rows.append(RawBar(day.opens, day.closes, *(D(str(round(x, 2))) for x in prices), D(10**7)))

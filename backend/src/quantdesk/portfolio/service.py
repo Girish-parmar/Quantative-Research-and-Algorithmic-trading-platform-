@@ -1,6 +1,5 @@
 """Records every change of an account exactly once, and values what is held."""
 
-import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -290,9 +289,9 @@ class PortfolioService:
             lots, totals = await repository.lots(account_id), await repository.totals(account_id)
             missing = await repository.fills_without_fees(account_id)
         ids = {holder.instrument_id for holder in lots}
-        found = await asyncio.gather(*(self._instruments.get(item, now) for item in ids))
+        items = await self._instruments.get_many(list(ids), now)
         marks = await self._marks.marks(ids, now) if ids else {}
-        return valued(account_id, now, lots, totals, {item.id: item for item in found}, marks, missing)
+        return valued(account_id, now, lots, totals, items, marks, missing)
 
     async def save_value(self, account_id: UUID, at: datetime | None = None) -> SavedValue:
         """For the history of returns. An account with an unknown price is not saved.
